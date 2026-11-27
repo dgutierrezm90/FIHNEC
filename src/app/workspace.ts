@@ -1,0 +1,202 @@
+import { Component, computed, inject, input, OnInit, signal } from '@angular/core';
+import { Router, RouterLink } from '@angular/router';
+import { FormsModule } from '@angular/forms';
+import { ButtonDirective } from 'primeng/button';
+import { InputText } from 'primeng/inputtext';
+import { Access, DAYS, Database, errorText, Organization } from './data';
+import { Attendance } from './attendance';
+import { Membership } from './membership';
+import { Events } from './events';
+import { Settings } from './settings';
+
+type Assigned = { organization: Organization; access: Access };
+
+@Component({
+  imports: [RouterLink, ButtonDirective, InputText, FormsModule],
+  template: `
+    <header class="topbar"><div class="topbar-inner">
+      <img class="brand-logo" src="/fihnec-logo.png" alt="Emblema de FIHNEC" width="44" height="44">
+      <div><strong>FIHNEC</strong><span>Gestión de capítulos y avances</span></div>
+      <button class="topbar-action" type="button" (click)="logout()">Salir</button>
+    </div></header>
+    <main class="workspace directory">
+      <div class="page-heading">
+        <h1>{{globalAdmin() ? 'Administración de organizaciones' : 'Mis organizaciones'}}</h1>
+        @if (globalAdmin()) {
+          <button pButton type="button" [disabled]="saving()" (click)="creating.set(!creating())">Nueva organización</button>
+        }
+      </div>
+      @if (loading()) { <p class="alert" role="status">Cargando tus capítulos y avances…</p> }
+      @if (error()) { <p class="alert error" role="alert">{{error()}}</p>
+        @if (!creating()) { <button pButton type="button" (click)="load()">Reintentar</button> }
+      } @else if (!loading() && !assigned().length) {
+        <p class="alert">{{globalAdmin() ? 'Aún no hay organizaciones. Crea un capítulo o avance para comenzar.' : 'Tu cuenta todavía no tiene una organización asignada. Solicita el acceso a la administración.'}}</p>
+      }
+      @if (creating() && globalAdmin()) {
+        <form class="surface form-grid" (ngSubmit)="create()" #creation="ngForm">
+          <h2 class="full">Crear capítulo o avance</h2>
+          <label>Nombre <input pInputText name="chapterName" [(ngModel)]="chapterName" maxlength="180" required></label>
+          <label>Tipo <select name="chapterType" [(ngModel)]="chapterType"><option value="capitulo">Capítulo</option><option value="avance">Avance</option></select></label>
+          <label>País <input pInputText name="chapterCountry" [(ngModel)]="chapterCountry" required></label>
+          <label>Número inicial de evento <input pInputText type="number" name="chapterInitial" [(ngModel)]="chapterInitial" min="1" step="1" required></label>
+          <div class="actions full">
+            <button pButton type="submit" [disabled]="creation.invalid || saving()">Crear organización</button>
+            <button pButton type="button" severity="secondary" [disabled]="saving()" (click)="creating.set(false); error.set('')">Cancelar</button>
+          </div>
+        </form>
+      }
+      <ul class="organization-list">
+        @for (item of assigned(); track item.organization.org_id) {
+          @let org = item.organization;
+          <li><div><h2>{{org.nombre}}</h2>
+            <p class="muted">{{org.tipo_id === 'capitulo' ? 'Capítulo' : 'Avance'}}
+              @if (org.canton) { / {{ org.canton }} }
+              @if (org.dia_reunion && org.hora_reunion) { / {{ days[org.dia_reunion - 1] }}, {{ org.hora_reunion.slice(0,5) }} }
+              @if (!org.activo) { / Inactivo }
+            </p></div>
+            <div class="actions">
+              @if (org.activo) { <a pButton [routerLink]="['/org',org.org_id,'asistencia']">Abrir</a> }
+              @if (item.access.es_admin) { <a pButton severity="secondary" [routerLink]="['/org',org.org_id,'configuracion']">Configurar</a> }
+            </div>
+          </li>
+        }
+      </ul>
+    </main>
+  `
+})
+export class Organizations implements OnInit {
+  private readonly db = inject(Database);
+  private readonly router = inject(Router);
+  readonly assigned = signal<Assigned[]>([]);
+  readonly loading = signal(true);
+  readonly error = signal('');
+  readonly globalAdmin = signal(false);
+  readonly saving = signal(false);
+  readonly creating = signal(false);
+  readonly days = DAYS;
+  chapterName = '';
+  chapterType: Organization['tipo_id'] = 'capitulo';
+  chapterCountry = 'Costa Rica';
+  chapterInitial = 1;
+  ngOnInit() { void this.load(); }
+
+  async load() {
+    this.loading.set(true);
+    this.error.set('');
+    try {
+      const global = await this.db.isGlobalAdmin();
+      this.globalAdmin.set(global);
+      this.assigned.set(await this.db.organizations(global));
+    }
+    catch (error) { this.error.set(errorText(error)); }
+    finally { this.loading.set(false); }
+  }
+
+  async create() {
+    if (!this.globalAdmin() || this.saving()) return;
+    this.error.set('');
+    this.saving.set(true);
+    try {
+      const nombre = this.chapterName.trim(), pais = this.chapterCountry.trim();
+      if (!nombre || !pais || !Number.isSafeInteger(this.chapterInitial) || this.chapterInitial < 1) {
+        throw new Error('Completa el nombre y país, y usa un número inicial de evento entero mayor que cero.');
+      }
+      const org = await this.db.insert<Organization>('organizacion', {
+        nombre, pais, tipo_id: this.chapterType, numero_evento_inicial: this.chapterInitial
+      });
+      await this.router.navigate(['/org',org.org_id,'configuracion']);
+    } catch (error) { this.error.set(errorText(error)); }
+    finally { this.saving.set(false); }
+  }
+
+  async logout() {
+    const { error } = await this.db.client.auth.signOut({ scope: 'local' });
+    if (error) this.error.set(errorText(error));
+    else await this.router.navigateByUrl('/');
+  }
+}
+
+@Component({
+  imports: [RouterLink, Attendance, Membership, Events, Settings, ButtonDirective],
+  template: `
+    <header class="topbar"><div class="topbar-inner">
+      <img class="brand-logo" src="/fihnec-logo.png" alt="Emblema de FIHNEC" width="44" height="44">
+      <div><strong>FIHNEC</strong><span>Gestión de capítulos y avances</span></div>
+      @if (current(); as item) {
+        <a class="org-link" routerLink="/organizaciones" aria-label="Cambiar organización">{{ item.organization.nombre }}</a>
+      }
+      <button class="topbar-action" type="button" (click)="logout()">Salir</button>
+    </div></header>
+    @if (current(); as item) {
+      <div class="module-bar"><nav class="workspace nav" aria-label="Módulos de la organización">
+        @for (entry of menu(); track entry.path) {
+          <a [routerLink]="['/org', item.organization.org_id, entry.path]"
+            [attr.aria-current]="section() === entry.path ? 'page' : null">{{entry.label}}</a>
+        }
+      </nav></div>
+    }
+    <main class="workspace">
+      @if (error()) {
+        <p class="alert error" role="alert">{{error()}}</p>
+        <button pButton type="button" (click)="load()">Reintentar</button>
+      } @else if (loading()) {
+        <p class="alert" role="status">Cargando organización…</p>
+      } @else if (current(); as item) {
+        @if (allowed()) {
+          @for (org of [item.organization]; track org.org_id) {
+            @switch (section()) {
+              @case ('asistencia') { <fihnec-attendance [org]="org" /> }
+              @case ('membresia') { <fihnec-membership [org]="org" /> }
+              @case ('eventos') { <fihnec-events [org]="org" /> }
+              @case ('configuracion') { <fihnec-settings [org]="org" (changed)="replaceOrganization($event)" /> }
+            }
+          }
+        } @else { <p class="alert">Tu cuenta no tiene acceso a este módulo de {{item.organization.nombre}}.</p> }
+      } @else {
+        <p class="alert">La organización no está disponible para tu cuenta.</p>
+        <a routerLink="/organizaciones">Volver a mis organizaciones</a>
+      }
+    </main>
+  `
+})
+export class Workspace implements OnInit {
+  private readonly db = inject(Database);
+  private readonly router = inject(Router);
+  readonly orgId = input.required<string>();
+  readonly section = input.required<string>();
+  readonly assigned = signal<Assigned[]>([]);
+  readonly loading = signal(true);
+  readonly error = signal('');
+  readonly current = computed(() => this.assigned().find(item => item.organization.org_id === this.orgId()));
+  readonly menu = computed(() => {
+    const item = this.current();
+    if (!item) return [];
+    const { organization, access } = item;
+    return [
+      { path: 'asistencia', label: 'Asistencia', visible: organization.activo },
+      { path: 'membresia', label: 'Membresía', visible: organization.activo && access.gestiona_membresia },
+      { path: 'eventos', label: 'Eventos especiales', visible: organization.activo && (access.gestiona_eventos || access.gestiona_membresia) },
+      { path: 'configuracion', label: 'Configuración', visible: access.es_admin }
+    ].filter(entry => entry.visible);
+  });
+  readonly allowed = computed(() => this.menu().some(entry => entry.path === this.section()));
+  ngOnInit() { void this.load(); }
+
+  async load() {
+    this.loading.set(true);
+    this.error.set('');
+    try { this.assigned.set(await this.db.organizations()); }
+    catch (error) { this.error.set(errorText(error)); }
+    finally { this.loading.set(false); }
+  }
+
+  replaceOrganization(organization: Organization) {
+    this.assigned.update(items => items.map(item => item.organization.org_id === organization.org_id ? { ...item, organization } : item));
+  }
+
+  async logout() {
+    const { error } = await this.db.client.auth.signOut({ scope: 'local' });
+    if (error) this.error.set(errorText(error));
+    else await this.router.navigateByUrl('/');
+  }
+}

@@ -1,0 +1,48 @@
+# FIHNEC
+
+Aplicación de gestión de capítulos y avances en Angular 22, PrimeNG 22 y Supabase. El diseño parte del prototipo incluido en el repositorio. El emblema procede de [FIHNEC América Latina](https://fihnec.com/logo-fihnec-2025.png).
+
+## Desarrollo local
+
+Requiere Node.js 24 y npm.
+
+```bash
+npm ci
+npm start
+```
+
+Abre `http://localhost:4200`. `npm run build` genera el sitio estático en `dist/fihnec/browser`.
+
+La aplicación apunta a `supabase-fihnec` por defecto, mediante su URL y clave publicable. Para conectar un proyecto distinto, copia `.env.example` a `.env.local` y configura `SUPABASE_URL` y `SUPABASE_PUBLISHABLE_KEY`. El navegador usa la sesión de cada persona, sujeta a las políticas de seguridad por fila. Las claves administrativas pertenecen únicamente a Supabase o a un backend autorizado.
+
+## Acceso inicial
+
+1. Crea o invita a la persona en **Authentication → Users** del proyecto Supabase.
+2. Crea el capítulo o avance en `fihnec_organizacion`, con tipo `capitulo` o `avance`. Si el capítulo ya lleva una secuencia, establece `numero_evento_inicial` antes del primer evento registrado.
+3. Crea el perfil en `fihnec_sys_usuario` con el UUID de Auth, el nombre y el correo.
+4. Vincula el UUID del perfil con `org_id` en `fihnec_sys_usuario_org`. Marca `activo` y los permisos aplicables. `es_admin` da acceso a Configuración. `gestiona_membresia` habilita Membresía y Eventos. `gestiona_eventos` habilita Eventos.
+
+Configuración permite editar el capítulo, registrar integrantes de junta y consultar las asignaciones. Las altas de usuarios y los cambios de permisos se hacen desde la administración de Supabase. El repositorio contiene las migraciones de estructura y de operaciones de cierre de reunión y equipo de servicio.
+
+Las migraciones se aplican mediante el editor SQL del proyecto `supabase-fihnec`. Si se adopta Supabase CLI para futuras migraciones, registra primero las versiones ya aplicadas en el historial remoto.
+
+El administrador global puede crear capítulos y avances desde **Administración de organizaciones**, configurar sus datos y acceder a sus módulos operativos. El permiso está vinculado al UUID de su cuenta de Supabase Auth.
+
+## Importar miembros y pagos
+
+Abre **Membresía → Importar Excel** dentro de la organización de destino. Selecciona **Miembros** o **Cuotas y aportes nacionales** y descarga la plantilla correspondiente. Completa la hoja desde la fila 2, conserva los encabezados y revisa la vista previa antes de confirmar. Se admiten archivos `.xlsx` de hasta 5 MB y 1000 filas.
+
+Importa primero los miembros. La aplicación acepta la plantilla y el formato del Excel del capítulo con el encabezado `No Clasif` y `Nombre y Apellidos`. En ese formato, lee la tabla principal y solicita cuáles tipos se marcan como activos. La columna `Membresia` del Excel del capítulo queda fuera del importador de fichas.
+
+El celular es opcional. La importación cruza las fichas por celular o por nombre y fecha de ingreso dentro de la organización. Si las dos claves apuntan a personas distintas, reporta la fila. La cédula se conserva como dato de la ficha. En **Membresía → Miembros** se calculan los días y el resumen desde la fecha de ingreso, en la zona horaria de la organización.
+
+Para pagos, usa `Mensual` con un mes del 1 al 12 o `Nacional` con el mes vacío. Incluye la fecha de pago cuando el estado sea `Pagado`. La plantilla de pagos identifica al miembro por celular. Si el miembro no tiene celular, puedes registrar sus pagos en su ficha desde **Membresía → Pagos**. Si una fila falla, se revierte el archivo completo.
+
+## Publicación en Vercel
+
+1. Importa este repositorio como proyecto de Vercel con raíz en este directorio. `vercel.json` define Angular, la compilación, el directorio de salida y las rutas para abrir enlaces directos.
+2. Configura `PRIMEUI_LICENSE_KEY` en las variables de entorno del proyecto. [PrimeNG 22 requiere una clave de PrimeUI](https://primeng.dev/installation). Para usar un proyecto Supabase distinto del predeterminado, agrega sus dos variables publicables.
+3. En **Supabase → Authentication → URL Configuration**, configura el dominio publicado como **Site URL** y agrega `https://tu-dominio/recuperar` a las rutas de redirección permitidas. Para probar recuperación en desarrollo, agrega `http://localhost:4200/recuperar`.
+4. Publica y prueba con una cuenta asignada. Comprueba inicio y cierre de sesión, los módulos habilitados por su rol y la recuperación de contraseña.
+
+La recuperación usa el flujo PKCE de Supabase. Abre el enlace desde el mismo navegador en el que solicitaste el correo.

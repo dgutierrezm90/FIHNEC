@@ -1,0 +1,12 @@
+.env
+.env.local
+.env.*.local
+.hallmark/
+.angular/
+node_modules/
+dist/
+supabase/
+/fihnec-*.png
+/vista-fihnec.css
+/vista-fihnec.html
+/src/app/runtime-config.ts

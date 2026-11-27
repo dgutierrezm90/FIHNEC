@@ -1,0 +1,12 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "angular",
+  "installCommand": "npm ci",
+  "buildCommand": "npm run build",
+  "outputDirectory": "dist/fihnec/browser",
+  "rewrites": [
+    { "source": "/recuperar", "destination": "/index.html" },
+    { "source": "/organizaciones", "destination": "/index.html" },
+    { "source": "/org/:orgId/:section", "destination": "/index.html" }
+  ]
+}
