@@ -2,7 +2,7 @@ import { Component, computed, inject, input, OnInit, signal } from '@angular/cor
 import { FormsModule } from '@angular/forms';
 import { ButtonDirective } from 'primeng/button';
 import { InputText } from 'primeng/inputtext';
-import { AttendanceMark, Database, dateLabel, errorText, EventRecord, Member, nextMeeting, normalized,
+import { AttendanceMark, Database, dateLabel, errorText, EventRecord, Member, money, nextMeeting, normalized,
   Organization, Person, result, STATE_LABEL, Team, toInstant } from './data';
 import { ExportReport, Report } from './reports';
 import { ServiceTeam, teamNotes } from './team';
@@ -46,6 +46,7 @@ const markFields = [['asiste','Asiste'], ['cena','Cena'], ['primera_vez','Primer
         </div>
         <div class="stats"><span><strong>{{totals().asiste}}</strong> presentes</span>
           <span><strong>{{totals().cena}}</strong> cenas</span><span><strong>{{totals().primera_vez}}</strong> primera vez</span></div>
+        <p class="alert">{{dinnerSummary()}}</p>
         <div class="toolbar">
           <input pInputText type="search" class="search" aria-label="Buscar por nombre o celular"
             placeholder="Buscar por nombre o celular" [ngModel]="search()" (ngModelChange)="search.set($event)">
@@ -165,6 +166,13 @@ export class Attendance implements OnInit {
     asiste: total.asiste + Number(mark.asiste), cena: total.cena + Number(mark.cena),
     primera_vez: total.primera_vez + Number(mark.primera_vez)
   }), { asiste: 0, cena: 0, primera_vez: 0 }));
+  readonly dinnerSummary = computed(() => {
+    const price = this.event()?.precio_cena ?? this.org().precio_cena;
+    const dinners = this.totals().cena;
+    return price === null
+      ? 'Define el precio de la cena en Configuración para calcular el pago de alimentos.'
+      : 'Alimentos a pagar: ' + money(dinners * price) + ' (' + dinners + ' cenas a ' + money(price) + ').';
+  });
   readonly report = computed<Report>(() => ({
     title: 'Asistencia',
     chapter: this.org().nombre,
@@ -172,6 +180,7 @@ export class Attendance implements OnInit {
     notes: [
       'Apertura: ' + this.date(this.event()?.apertura ?? null),
       ...teamNotes(this.team(), this.people()),
+      this.dinnerSummary(),
       `Resultados filtrados: ${this.visible().filter(row => row.mark.asiste).length} presentes, ${this.visible().filter(row => row.mark.cena).length} cenas y ${this.visible().filter(row => row.mark.primera_vez).length} primeras visitas.`
     ],
     columns: ['Nombre', 'Asiste', 'Cena', 'Primera vez'],

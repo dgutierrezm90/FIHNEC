@@ -175,6 +175,7 @@ ul { padding: 0; margin: 0; list-style: none; }
 
 .table-wrap, .mobile-rows { background: var(--white); border: 1px solid var(--line); border-radius: var(--radius); }
 .table-wrap { overflow-x: auto; }
+.summary { margin-block: 12px; font-variant-numeric: tabular-nums; }
 table { width: 100%; border-collapse: collapse; font-size: .9rem; }
 th, td { padding: 8px 12px; border-bottom: 1px solid var(--line); text-align: left; }
 thead th { background: var(--blue-soft); color: var(--navy); font-weight: 650; }

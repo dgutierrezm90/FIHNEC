@@ -96,6 +96,7 @@ export interface EventRecord {
   cupos: number | null;
   imagen_promo: string | null;
   maestro_ceremonias_id: string | null;
+  precio_cena: number | null;
 }
 
 export interface AttendanceMark {
@@ -111,6 +112,12 @@ export interface Payment {
   mes?: number;
   ind_pago: boolean;
   fecha_pago: string | null;
+  monto?: number | null;
+}
+
+export interface Enrollment {
+  miembro_id: string;
+  activo: boolean;
 }
 
 export interface Registration {
@@ -141,6 +148,11 @@ export const DAYS = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sáb
 export const STATE_LABEL: Record<EventState, string> = {
   programado: 'Programado', abierto: 'Abierto', realizado: 'Realizado', cancelado: 'Cancelado'
 };
+
+// El año de membresía va de octubre a septiembre.
+export const PERIOD_MONTHS = [10, 11, 12, 1, 2, 3, 4, 5, 6, 7, 8, 9] as const;
+export const periodYear = (start: number, month: number) => month >= 10 ? start : start + 1;
+export const money = (value: number) => new Intl.NumberFormat('es-CR', { maximumFractionDigits: 2 }).format(value);
 
 export function localDate(zone: string): string {
   return Temporal.Now.plainDateISO(zone).toString();
