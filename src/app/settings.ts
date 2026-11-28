@@ -3,15 +3,15 @@ import { FormsModule } from '@angular/forms';
 import { Temporal } from '@js-temporal/polyfill';
 import { ButtonDirective } from 'primeng/button';
 import { InputText } from 'primeng/inputtext';
-import { Access, Database, DAYS, errorText, localDate, Member, Organization, Person } from './data';
+import { Database, DAYS, errorText, localDate, Member, Organization, Person } from './data';
+import { Users } from './users';
 
 interface Office { miembro_id: string; junta_id: string; anio_inicio: number; anio_fin: number | null }
 interface Role { junta_id: string; descripcion: string }
-interface Profile { usuario: string; nombre: string; correo: string }
 
 @Component({
   selector: 'fihnec-settings',
-  imports: [FormsModule, ButtonDirective, InputText],
+  imports: [FormsModule, ButtonDirective, InputText, Users],
   template: `
     <div class="page-heading"><h1>Configuración</h1></div>
     <div class="tabs" aria-label="Configuración de la organización">
@@ -77,21 +77,7 @@ interface Profile { usuario: string; nombre: string; correo: string }
         } @empty { <li class="muted">Todavía no hay integrantes registrados.</li> }
       </ul>
     } @else {
-      <div class="surface"><h2>Usuarios asignados</h2>
-        <p class="muted">Las altas y cambios de permisos se gestionan desde la administración de Supabase.</p>
-      </div>
-      <ul class="mobile-rows admin-list">
-        @for (row of accounts(); track row.usuario) {
-          <li><div><strong>{{profile(row.usuario)?.nombre || 'Usuario'}}</strong><p class="muted">{{profile(row.usuario)?.correo}}</p></div>
-            <div class="actions">
-              <span class="status" [class.good]="row.activo">{{row.activo ? 'Activo' : 'Inactivo'}}</span>
-              @if (row.es_admin) { <span class="status">Administrador</span> }
-              @if (row.gestiona_membresia) { <span class="status">Membresía</span> }
-              @if (row.gestiona_eventos || row.gestiona_membresia) { <span class="status">Eventos</span> }
-            </div>
-          </li>
-        } @empty { <li class="muted">No hay usuarios asignados.</li> }
-      </ul>
+      <fihnec-users [org]="org()" />
     }
   `
 })
@@ -111,8 +97,6 @@ export class Settings implements OnInit {
   readonly members = signal<Member[]>([]);
   readonly board = signal<Office[]>([]);
   readonly roles = signal<Role[]>([]);
-  readonly profiles = signal<Profile[]>([]);
-  readonly accounts = signal<Access[]>([]);
   readonly sortedBoard = computed(() => [...this.board()].sort((a,b) => b.anio_inicio - a.anio_inicio));
   readonly memberPeople = computed(() => this.people().filter(person => this.members().some(member => member.miembro_id === person.persona_id)));
   draft!: Organization;
@@ -137,19 +121,15 @@ export class Settings implements OnInit {
     this.error.set('');
     this.loading.set(true);
     try {
-      const [people, members, board, roles, accounts, profiles] = await Promise.all([
+      const [people, members, board, roles] = await Promise.all([
         this.db.people(org_id), this.db.members(org_id),
         this.db.rows<Office>('miembros_junta', { org_id }, ['anio_inicio','junta_id','miembro_id']),
-        this.db.rows<Role>('junta_directiva_tipo', {}, ['descripcion','junta_id']),
-        this.db.rows<Access>('sys_usuario_org', { org_id }, ['usuario']),
-        this.db.rows<Profile>('sys_usuario', {}, ['usuario'])
+        this.db.rows<Role>('junta_directiva_tipo', {}, ['descripcion','junta_id'])
       ]);
       this.people.set(people);
       this.members.set(members);
       this.board.set(board);
       this.roles.set(roles);
-      this.accounts.set(accounts);
-      this.profiles.set(profiles);
       this.loaded.set(true);
     } catch (error) { this.error.set(errorText(error)); }
     finally { this.loading.set(false); }
@@ -157,7 +137,6 @@ export class Settings implements OnInit {
 
   memberName(id: string) { return this.people().find(person => person.persona_id === id)?.nombre ?? 'Miembro'; }
   roleName(id: string) { return this.roles().find(role => role.junta_id === id)?.descripcion ?? id; }
-  profile(id: string) { return this.profiles().find(profile => profile.usuario === id); }
 
   async saveOrganization() {
     await this.perform(async () => {

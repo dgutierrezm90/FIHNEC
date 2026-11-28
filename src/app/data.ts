@@ -29,6 +29,16 @@ export interface Access {
   gestiona_eventos: boolean;
 }
 
+export interface UserAssignment {
+  orgId: string;
+  email: string;
+  name: string;
+  active: boolean;
+  isAdmin: boolean;
+  manageMembers: boolean;
+  manageEvents: boolean;
+}
+
 export interface Person {
   persona_id: string;
   nombre: string;
@@ -229,6 +239,23 @@ export class Database {
 
   isGlobalAdmin() {
     return result<boolean>(this.client.rpc('fihnec_es_admin_global'));
+  }
+
+  assignUser(user: UserAssignment) {
+    return result<string>(this.client.rpc('fihnec_asignar_usuario', {
+      p_org_id: user.orgId, p_correo: user.email, p_nombre: user.name, p_activo: user.active,
+      p_es_admin: user.isAdmin, p_gestiona_membresia: user.manageMembers, p_gestiona_eventos: user.manageEvents
+    }));
+  }
+
+  async createUser(user: UserAssignment): Promise<{ created: boolean }> {
+    const { data, error } = await this.client.functions.invoke<{ created: boolean }>('fihnec-crear-usuario', { body: user });
+    if (error) {
+      // La función devuelve el motivo en el cuerpo de la respuesta de error.
+      const detail = await (error.context as Response | undefined)?.json?.().catch(() => null);
+      throw new Error(detail?.message ?? 'No se pudo contactar la función de creación de usuarios.');
+    }
+    return data!;
   }
 
   people(orgId: string) {

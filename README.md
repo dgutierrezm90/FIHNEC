@@ -22,11 +22,21 @@ La aplicación apunta a `supabase-fihnec` por defecto, mediante su URL y clave p
 3. Crea el perfil en `fihnec_sys_usuario` con el UUID de Auth, el nombre y el correo.
 4. Vincula el UUID del perfil con `org_id` en `fihnec_sys_usuario_org`. Marca `activo` y los permisos aplicables. `es_admin` da acceso a Configuración. `gestiona_membresia` habilita Membresía y Eventos. `gestiona_eventos` habilita Eventos.
 
-Configuración permite editar el capítulo, registrar integrantes de junta y consultar las asignaciones. Las altas de usuarios y los cambios de permisos se hacen desde la administración de Supabase. El repositorio contiene las migraciones de estructura y de operaciones de cierre de reunión y equipo de servicio.
+Configuración permite editar el capítulo, registrar integrantes de junta y consultar las asignaciones. El administrador global también puede crear cuentas, asignarlas y cambiar permisos en la pestaña **Usuarios**; los pasos anteriores quedan para el primer acceso. El repositorio contiene las migraciones de estructura y de operaciones de cierre de reunión y equipo de servicio.
 
 Las migraciones se aplican mediante el editor SQL del proyecto `supabase-fihnec`. Si se adopta Supabase CLI para futuras migraciones, registra primero las versiones ya aplicadas en el historial remoto.
 
 El administrador global puede crear capítulos y avances desde **Administración de organizaciones**, configurar sus datos y acceder a sus módulos operativos. El permiso está vinculado al UUID de su cuenta de Supabase Auth.
+
+## Gestión de usuarios
+
+Para habilitarla en un proyecto Supabase:
+
+1. Ejecuta `supabase/migrations/20261127000000_fihnec_usuarios_admin.sql` en el editor SQL.
+2. Despliega la Edge Function `fihnec-crear-usuario` (`supabase/functions/fihnec-crear-usuario/index.ts`) con **Verify JWT** activado. Si cambia el dominio de la aplicación, actualiza `ALLOWED_ORIGINS`.
+3. Configura un SMTP propio en **Authentication**: [el correo incluido de Supabase solo envía a miembros del equipo](https://supabase.com/docs/guides/auth/auth-smtp).
+
+Las cuentas nuevas se crean sin contraseña. Cada persona la define con **Recuperar contraseña**.
 
 ## Importar miembros y pagos
 
