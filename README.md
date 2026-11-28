@@ -46,6 +46,10 @@ Aplica `supabase/migrations/20261128000000_fihnec_cargos_y_precios.sql` **antes*
 
 Aplica `supabase/migrations/20261129000000_fihnec_membresia_y_cenas.sql` antes de publicar. La lista de membresía se marca en **Membresía → Miembros**; el año va de octubre a septiembre y el aporte nacional se registra en el año en que inicia el periodo. Cada pago y cada reunión guardan el precio vigente; los registros sin precio guardado se calculan con el actual.
 
+## Equipo de servicio y eventos especiales
+
+Aplica `supabase/migrations/20261130000000_fihnec_equipo_y_eventos.sql` antes de publicar. En reuniones, la organización visitante se elige entre las organizaciones activas o se escribe. Los eventos especiales piden monto por persona; el **levantamiento** registra entradas y abonos, y el estado de pago se calcula a partir de ellos.
+
 ## Importar miembros y pagos
 
 Abre **Membresía → Importar Excel** dentro de la organización de destino. Selecciona **Miembros** o **Cuotas y aportes nacionales** y descarga la plantilla correspondiente. Completa la hoja desde la fila 2, conserva los encabezados y revisa la vista previa antes de confirmar. Se admiten archivos `.xlsx` de hasta 5 MB y 1000 filas.

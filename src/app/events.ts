@@ -2,14 +2,21 @@ import { Component, computed, inject, input, OnInit, signal } from '@angular/cor
 import { FormsModule } from '@angular/forms';
 import { ButtonDirective } from 'primeng/button';
 import { InputText } from 'primeng/inputtext';
-import { Database, dateLabel, errorText, EventRecord, localDate, localDateTime, Member, normalized, Organization,
-  Person, Registration, STATE_LABEL, Team, toInstant } from './data';
+import { Database, dateLabel, errorText, EventRecord, localDate, localDateTime, Member, money, normalized, Organization,
+  Person, Registration, STATE_LABEL, toInstant } from './data';
 import { ExportReport, Report } from './reports';
-import { ServiceTeam, teamNotes } from './team';
+import { Participants } from './participants';
+
+const PAYMENT_METHODS = { sinpe: 'SINPE', efectivo: 'Efectivo', otro: 'Otro' } as const;
+
+function emptyRegistration() {
+  return { memberId: '', name: '', phone: '', tickets: 1, paid: 0, method: '' as '' | keyof typeof PAYMENT_METHODS,
+    comments: '', externalMember: false, first: false };
+}
 
 @Component({
   selector: 'fihnec-events',
-  imports: [FormsModule, ButtonDirective, InputText, ServiceTeam, ExportReport],
+  imports: [FormsModule, ButtonDirective, InputText, Participants, ExportReport],
   template: `
     <div class="page-heading"><h1>Eventos especiales</h1>
       <button pButton type="button" [disabled]="loading() || busy()" (click)="editEvent()">Nuevo evento</button>
@@ -39,22 +46,33 @@ import { ServiceTeam, teamNotes } from './team';
           <label>Motivo o nombre <input pInputText name="title" [(ngModel)]="title" required maxlength="180"></label>
           <label>Fecha y hora <input pInputText type="datetime-local" name="date" [(ngModel)]="planned" required></label>
           <label>Cupos disponibles <input pInputText type="number" name="capacity" [(ngModel)]="capacity" min="1" step="1" required></label>
+          <label>Monto por persona <input pInputText type="number" name="fee" [(ngModel)]="fee" min="0" step="0.01" required></label>
+          <label>Fecha límite de inscripción <input pInputText type="date" name="deadline" [(ngModel)]="deadline"></label>
           <div class="actions full"><button pButton type="submit" [disabled]="plan.invalid || busy()">Guardar evento</button>
             <button pButton type="button" severity="secondary" [disabled]="busy()" (click)="eventForm.set(false)">Cancelar</button></div>
         </form>
       }
       @if (event(); as selected) {
         <div class="event-strip">
-          <div><h2>{{selected.motivo}}</h2><p>Evento n.º {{selected.numero_evento}} / {{date(selected.fecha_evento)}}</p></div>
+          <div><h2>{{selected.motivo}}</h2><p>Evento n.º {{selected.numero_evento}} / {{date(selected.fecha_evento)}}</p>
+            @if (selected.fecha_limite) { <p class="muted">Inscripción hasta el {{selected.fecha_limite}}</p> }
+          </div>
           <span class="status" [class.good]="selected.estado === 'abierto'" [class.due]="full()">{{full() ? 'Completo' : states[selected.estado]}}</span>
         </div>
         <div class="stats">
-          <span><strong>{{selected.cupos}}</strong> cupos</span><span><strong>{{registrations().length}}</strong> inscritos</span>
-          <span><strong>{{paidCount()}}</strong> pagos</span><span><strong>{{arrivedCount()}}</strong> ingresaron</span>
+          <span><strong>{{selected.cupos}}</strong> cupos</span><span><strong>{{tickets()}}</strong> entradas</span>
+          <span><strong>{{(selected.cupos ?? 0) - tickets()}}</strong> disponibles</span>
+          <span><strong>{{registrations().length}}</strong> inscritos</span><span><strong>{{arrivedCount()}}</strong> ingresaron</span>
         </div>
+        @if (selected.monto_persona === null) {
+          <p class="alert">Este evento no tiene monto por persona. Edítalo para calcular totales y saldos.</p>
+        } @else {
+          <p class="alert">Entrada: {{amount(selected.monto_persona)}}. Esperado: {{amount(expected())}}.
+            Recaudado: {{amount(collected())}}. Saldo pendiente: {{amount(pending())}}.</p>
+        }
         <div class="tabs" aria-label="Vistas del evento">
           <button type="button" [attr.aria-pressed]="view() === 'detail'" (click)="view.set('detail')">Detalle</button>
-          <button type="button" [attr.aria-pressed]="view() === 'list'" (click)="view.set('list')">Inscritos</button>
+          <button type="button" [attr.aria-pressed]="view() === 'list'" (click)="view.set('list')">Levantamiento</button>
           <button type="button" [attr.aria-pressed]="view() === 'entry'" (click)="view.set('entry')">Ingreso</button>
         </div>
         <div class="event-grid">
@@ -87,60 +105,79 @@ import { ServiceTeam, teamNotes } from './team';
                 }
                 <span class="spacer"></span>
                 @if (view() === 'list' && mayRegister()) {
-                  <button pButton type="button" [disabled]="busy()" (click)="enrolling.set(!enrolling())">Inscribir</button>
+                  <button pButton type="button" [disabled]="busy()" (click)="openRegistration()">Inscribir</button>
                 }
                 <fihnec-export [report]="report()" />
               </div>
-              @if (enrolling() && view() === 'list' && mayRegister()) {
-                <form class="surface form-grid inline-form" (ngSubmit)="enroll()" #form="ngForm">
-                  <h2 class="full">Inscribir persona</h2>
+              @if (editingRegistration() !== null && view() === 'list') {
+                <form class="surface form-grid inline-form" (ngSubmit)="saveRegistrationForm()" #form="ngForm">
+                  <h2 class="full">{{editingRegistration() ? 'Editar inscripción' : 'Inscribir persona'}}</h2>
                   <label>Vincular con un miembro
-                    <select name="member" [(ngModel)]="attendeeId">
+                    <select name="member" [ngModel]="draft.memberId" (ngModelChange)="selectMember($event)">
                       <option value="">Sin vincular</option>
                       @for (person of activePeople(); track person.persona_id) {
                         <option [value]="person.persona_id">{{person.nombre}}</option>
                       }
                     </select>
                   </label>
-                  @if (!attendeeId) {
-                    <label>Nombre <input pInputText name="guest" [(ngModel)]="attendeeName" required maxlength="180"></label>
-                    <label class="check"><input type="checkbox" name="externalMember" [(ngModel)]="externalMember"> Miembro de otra organización</label>
+                  <label>Nombre <input pInputText name="guest" [(ngModel)]="draft.name" [readonly]="!!draft.memberId" required maxlength="180"></label>
+                  <label>Teléfono <input pInputText type="tel" name="phone" [(ngModel)]="draft.phone" maxlength="35"></label>
+                  <label>Cantidad de entradas <input pInputText type="number" name="tickets" [(ngModel)]="draft.tickets" min="1" max="100" step="1" required></label>
+                  @if (selected.monto_persona !== null) {
+                    <label>Total abonado <input pInputText type="number" name="paid" [(ngModel)]="draft.paid" min="0" step="0.01" required>
+                      <span class="muted">Total a pagar: {{amount((draft.tickets || 0) * selected.monto_persona)}}</span>
+                    </label>
+                    <label>Forma de pago
+                      <select name="method" [(ngModel)]="draft.method">
+                        <option value="">Sin indicar</option><option value="sinpe">SINPE</option>
+                        <option value="efectivo">Efectivo</option><option value="otro">Otro</option>
+                      </select>
+                    </label>
                   }
-                  <div class="actions">
-                    <label class="check"><input type="checkbox" name="first" [(ngModel)]="first"> Primera vez</label>
-                    <label class="check"><input type="checkbox" name="fee" [(ngModel)]="fee"> Entrada pagada</label>
+                  <label class="full">Comentarios <input pInputText name="comments" [(ngModel)]="draft.comments" maxlength="500"></label>
+                  <div class="actions full">
+                    @if (!draft.memberId) {
+                      <label class="check"><input type="checkbox" name="externalMember" [(ngModel)]="draft.externalMember"> Miembro de otra organización</label>
+                    }
+                    <label class="check"><input type="checkbox" name="first" [(ngModel)]="draft.first"> Primera vez</label>
                   </div>
                   <div class="actions full"><button pButton type="submit" [disabled]="form.invalid || busy()">Guardar inscripción</button>
-                    <button pButton type="button" severity="secondary" (click)="enrolling.set(false)">Cancelar</button></div>
+                    <button pButton type="button" severity="secondary" (click)="editingRegistration.set(null)">Cancelar</button></div>
                 </form>
               }
               @if (!visible().length) { <p class="alert">No hay inscritos que coincidan con esta selección.</p> }
               @else {
-                <div class="table-wrap desktop-only"><table><thead><tr>
-                  <th scope="col">Nombre</th><th scope="col">Tipo</th><th scope="col">Pago</th><th scope="col">Ingresó</th>
-                </tr></thead><tbody>
+                <ul class="mobile-rows admin-list">
                   @for (item of visible(); track item.inscrito_id) {
-                    <tr><th scope="row">{{item.nombre}} @if (item.primera_vez) { <small class="muted">Primera vez</small> }</th>
-                      <td>{{item.miembro ? 'Miembro' : 'Visitante'}}</td>
-                      <td><button type="button" class="status status-button" [class.good]="item.ind_pago" [class.due]="!item.ind_pago"
-                        [disabled]="busy() || selected.estado === 'cancelado'" (click)="setPaid(item)">{{item.ind_pago ? 'Pagado' : 'Pendiente'}}</button></td>
-                      <td><label class="check"><input type="checkbox" [checked]="item.asiste" [disabled]="busy() || selected.estado !== 'abierto'"
-                        [attr.aria-label]="'Ingresó: ' + item.nombre" #desk (change)="arrive(item,desk)">
-                        @if (item.ingreso_at) { <small>{{date(item.ingreso_at)}}</small> }</label></td>
-                    </tr>
-                  }
-                </tbody></table></div>
-                <ul class="mobile-only mobile-rows">
-                  @for (item of visible(); track item.inscrito_id) {
-                    <li><strong>{{item.nombre}}</strong><p class="muted">{{item.miembro ? 'Miembro' : 'Visitante'}}
-                      @if (item.primera_vez) { / Primera vez }</p>
-                      <div class="actions">
-                        <button type="button" class="status status-button" [class.good]="item.ind_pago" [class.due]="!item.ind_pago"
-                          [disabled]="busy() || selected.estado === 'cancelado'" (click)="setPaid(item)">{{item.ind_pago ? 'Pagado' : 'Pendiente'}}</button>
-                        <label class="check"><input type="checkbox" [checked]="item.asiste" [disabled]="busy() || selected.estado !== 'abierto'"
-                          [attr.aria-label]="'Ingresó: ' + item.nombre" #mobile (change)="arrive(item,mobile)"> Ingresó</label>
+                    <li>
+                      <div><strong>{{item.nombre}}</strong>
+                        <p class="muted">{{item.entradas}} {{item.entradas === 1 ? 'entrada' : 'entradas'}}
+                          / {{item.miembro ? 'Miembro' : 'Visitante'}}
+                          @if (item.telefono) { / {{item.telefono}} }
+                          @if (item.primera_vez) { / Primera vez }
+                        </p>
+                        @if (selected.monto_persona !== null) {
+                          <p class="muted">Abonado {{amount(item.abono)}} de {{amount(total(item))}} / saldo {{amount(balance(item))}}
+                            @if (item.forma_pago) { / {{methods[item.forma_pago]}} }
+                          </p>
+                        }
+                        @if (item.comentarios) { <p class="muted">{{item.comentarios}}</p> }
+                        @if (item.ingreso_at) { <p class="muted">Ingresó {{date(item.ingreso_at)}}</p> }
                       </div>
-                      @if (item.ingreso_at) { <p class="muted">{{date(item.ingreso_at)}}</p> }
+                      <div class="actions">
+                        <span class="status" [class.good]="item.ind_pago" [class.due]="!item.ind_pago">{{paymentStatus(item)}}</span>
+                        @if (selected.monto_persona !== null && balance(item) > 0 && selected.estado !== 'cancelado') {
+                          <button pButton type="button" severity="secondary" [disabled]="busy()" (click)="settle(item)">Saldar</button>
+                        }
+                        @if (view() === 'list') {
+                          @if (selected.estado !== 'cancelado') {
+                            <button pButton type="button" severity="secondary" [disabled]="busy()" (click)="openRegistration(item)">Editar</button>
+                          }
+                        } @else {
+                          <label class="check"><input type="checkbox" #desk [checked]="item.asiste" [disabled]="busy() || selected.estado !== 'abierto'"
+                            [attr.aria-label]="'Ingresó: ' + item.nombre" (change)="arrive(item,desk)"> Ingresó</label>
+                        }
+                      </div>
                     </li>
                   }
                 </ul>
@@ -158,7 +195,7 @@ import { ServiceTeam, teamNotes } from './team';
           </aside>
         </div>
         @for (item of [selected]; track item.id_evento) {
-          <fihnec-team [event]="item" [people]="people()" [members]="members()" (changed)="team.set($event)" />
+          <fihnec-participants [event]="item" [people]="people()" [members]="members()" (changed)="program.set($event)" />
         }
       }
     }
@@ -174,7 +211,7 @@ export class Events implements OnInit {
   readonly notice = signal('');
   readonly events = signal<EventRecord[]>([]);
   readonly event = signal<EventRecord | null>(null);
-  readonly team = signal<Team | null>(null);
+  readonly program = signal<string[]>([]);
   readonly registrations = signal<Registration[]>([]);
   readonly people = signal<Person[]>([]);
   readonly members = signal<Member[]>([]);
@@ -183,12 +220,19 @@ export class Events implements OnInit {
   readonly view = signal<'detail' | 'list' | 'entry'>('list');
   readonly entryFilter = signal<'all' | 'waiting' | 'arrived'>('all');
   readonly eventForm = signal(false);
-  readonly enrolling = signal(false);
+  // null: formulario cerrado; '': nueva inscripción; otro valor: inscripción en edición.
+  readonly editingRegistration = signal<string | null>(null);
   readonly states = STATE_LABEL;
+  readonly methods = PAYMENT_METHODS;
+  readonly amount = money;
   readonly realized = computed(() => this.events().filter(event => event.estado === 'realizado').length);
-  readonly full = computed(() => this.registrations().length >= (this.event()?.cupos ?? Infinity));
+  readonly tickets = computed(() => this.registrations().reduce((sum, item) => sum + item.entradas, 0));
+  readonly full = computed(() => this.tickets() >= (this.event()?.cupos ?? Infinity));
   readonly mayRegister = computed(() => !this.full() && ['programado','abierto'].includes(this.event()?.estado ?? ''));
-  readonly paidCount = computed(() => this.registrations().filter(item => item.ind_pago).length);
+  readonly expected = computed(() => this.tickets() * Number(this.event()?.monto_persona ?? 0));
+  readonly collected = computed(() => this.registrations().reduce((sum, item) => sum + Number(item.abono), 0));
+  // Un abono de más en una inscripción no compensa la deuda de otra.
+  readonly pending = computed(() => this.registrations().reduce((sum, item) => sum + this.balance(item), 0));
   readonly arrivedCount = computed(() => this.registrations().filter(item => item.asiste).length);
   readonly activePeople = computed(() => {
     const ids = new Set(this.members().filter(member => member.activo).map(member => member.miembro_id));
@@ -204,27 +248,31 @@ export class Events implements OnInit {
     title: 'Eventos especiales',
     chapter: this.org().nombre,
     period: 'Evento n.º ' + (this.event()?.numero_evento ?? '') + ' / ' + (this.event()?.motivo ?? ''),
+    landscape: true,
     notes: [
       'Fecha: ' + this.date(this.event()?.fecha_evento ?? null),
-      ...teamNotes(this.team(), this.people()),
-      `Cupos: ${this.event()?.cupos ?? 0}. Resultados filtrados: ${this.visible().length} inscripciones, ${this.visible().filter(item => item.ind_pago).length} pagos y ${this.visible().filter(item => item.asiste).length} ingresos.`
+      ...this.program(),
+      `Cupos: ${this.event()?.cupos ?? 0}. Entradas: ${this.tickets()}.`,
+      `Esperado: ${money(this.expected())}. Recaudado: ${money(this.collected())}. Saldo pendiente: ${money(this.pending())}.`
     ],
-    columns: ['Nombre','Tipo','Primera vez','Pago','Ingresó','Hora de ingreso'],
-    rows: this.visible().map(item => [item.nombre, item.miembro ? 'Miembro' : 'Visitante', item.primera_vez ? 'Sí' : 'No',
-      item.ind_pago ? 'Pagado' : 'Pendiente', item.asiste ? 'Sí' : 'No', this.date(item.ingreso_at)])
+    columns: ['Nombre','Teléfono','Entradas','Total','Abonado','Saldo','Pago','Forma','Comentarios','Ingresó'],
+    rows: this.visible().map(item => [item.nombre, item.telefono ?? '', item.entradas, money(this.total(item)),
+      money(Number(item.abono)), money(this.balance(item)), this.paymentStatus(item),
+      item.forma_pago ? PAYMENT_METHODS[item.forma_pago] : '', item.comentarios ?? '', item.asiste ? 'Sí' : 'No'])
   }));
   editingId = '';
   title = '';
   planned = '';
+  deadline = '';
   capacity: number | null = null;
-  attendeeId = '';
-  attendeeName = '';
-  externalMember = false;
-  first = false;
-  fee = false;
+  fee: number | null = null;
+  draft = emptyRegistration();
 
   ngOnInit() { void this.load(); }
   date(value: string | null) { return dateLabel(value, this.org().zona_horaria); }
+  total(item: Registration) { return item.entradas * Number(this.event()?.monto_persona ?? 0); }
+  balance(item: Registration) { return Math.max(this.total(item) - Number(item.abono), 0); }
+  paymentStatus(item: Registration) { return item.ind_pago ? 'Pagado' : Number(item.abono) > 0 ? 'Abono parcial' : 'Pendiente'; }
 
   async load() {
     this.loading.set(true);
@@ -255,9 +303,9 @@ export class Events implements OnInit {
   private async loadEvent(event: EventRecord) {
     const registrations = await this.db.rows<Registration>('evento_inscrito', this.key(event), ['nombre','inscrito_id']);
     this.registrations.set(registrations);
-    if (this.event()?.id_evento !== event.id_evento) this.team.set(null);
+    if (this.event()?.id_evento !== event.id_evento) this.program.set([]);
     this.event.set(event);
-    this.enrolling.set(false);
+    this.editingRegistration.set(null);
     this.poster.set('');
     if (event.imagen_promo) {
       try { this.poster.set(await this.db.posterUrl(event.imagen_promo)); }
@@ -269,15 +317,22 @@ export class Events implements OnInit {
     this.editingId = event?.id_evento ?? '';
     this.title = event?.motivo ?? '';
     this.capacity = event?.cupos ?? null;
+    this.fee = event?.monto_persona ?? null;
+    this.deadline = event?.fecha_limite ?? '';
     this.planned = event ? localDateTime(event.fecha_evento, this.org().zona_horaria) : localDate(this.org().zona_horaria) + 'T18:30';
     this.eventForm.set(true);
   }
 
   async saveEvent() {
+    const previous = this.events().find(item => item.id_evento === this.editingId);
+    if (previous && previous.monto_persona !== null && previous.monto_persona !== this.fee &&
+      !window.confirm('Cambiar el monto recalcula los saldos de los inscritos. Los abonos no cambian. ¿Continuar?')) return;
     await this.perform(async () => {
       const motivo = this.title.trim();
       if (!motivo || !this.capacity || !Number.isInteger(this.capacity)) throw new Error('Ingresa el motivo y una cantidad válida de cupos.');
-      const values = { motivo, cupos: this.capacity, fecha_evento: toInstant(this.planned, this.org().zona_horaria) };
+      if (this.fee === null || this.fee < 0) throw new Error('Indica el monto por persona. Usa 0 si la entrada es gratuita.');
+      const values = { motivo, cupos: this.capacity, monto_persona: this.fee, fecha_limite: this.deadline || null,
+        fecha_evento: toInstant(this.planned, this.org().zona_horaria) };
       const org_id = this.org().org_id;
       const saved = this.editingId
         ? await this.db.update<EventRecord>('evento', values, { org_id, id_evento: this.editingId })
@@ -304,28 +359,52 @@ export class Events implements OnInit {
     });
   }
 
-  async enroll() {
+  openRegistration(item?: Registration) {
+    this.draft = item ? {
+      memberId: item.miembro_id ?? '', name: item.nombre, phone: item.telefono ?? '', tickets: item.entradas,
+      paid: Number(item.abono), method: item.forma_pago ?? '', comments: item.comentarios ?? '',
+      externalMember: item.miembro && !item.miembro_id, first: item.primera_vez
+    } : emptyRegistration();
+    this.editingRegistration.set(item?.inscrito_id ?? '');
+  }
+
+  selectMember(id: string) {
+    const person = this.activePeople().find(item => item.persona_id === id);
+    this.draft.memberId = id;
+    this.draft.name = person?.nombre ?? '';
+    this.draft.phone = person?.celular ?? '';
+  }
+
+  async saveRegistrationForm() {
     const event = this.event();
-    if (!event || !this.mayRegister()) return;
+    const id = this.editingRegistration();
+    if (!event || id === null) return;
     await this.perform(async () => {
-      const member = this.activePeople().find(person => person.persona_id === this.attendeeId);
-      const nombre = member?.nombre ?? this.attendeeName.trim();
+      const draft = this.draft;
+      const nombre = draft.name.trim();
       if (!nombre) throw new Error('Ingresa el nombre de la persona.');
-      const saved = await this.db.insert<Registration>('evento_inscrito', {
-        ...this.key(event), nombre, miembro_id: member?.persona_id ?? null, miembro: !!member || this.externalMember,
-        primera_vez: this.first, ind_pago: this.fee, fecha_pago: this.fee ? new Date().toISOString() : null
-      });
-      this.registrations.update(list => [...list, saved].sort((a,b) => a.nombre.localeCompare(b.nombre,'es')));
-      this.attendeeName = this.attendeeId = '';
-      this.externalMember = this.first = this.fee = false;
-      this.enrolling.set(false);
+      const others = this.registrations().filter(item => item.inscrito_id !== id).reduce((sum, item) => sum + item.entradas, 0);
+      if (!Number.isInteger(draft.tickets) || draft.tickets < 1) throw new Error('Indica cuántas entradas lleva.');
+      const previous = this.registrations().find(item => item.inscrito_id === id);
+      if (draft.tickets > (previous?.entradas ?? 0) && others + draft.tickets > (event.cupos ?? Infinity)) {
+        throw new Error('No hay suficientes cupos disponibles.');
+      }
+      const values = { nombre, miembro_id: draft.memberId || null, miembro: !!draft.memberId || draft.externalMember,
+        primera_vez: draft.first, telefono: draft.phone.trim() || null, entradas: draft.tickets, abono: draft.paid ?? 0,
+        forma_pago: draft.method || null, comentarios: draft.comments.trim() || null };
+      const saved = id
+        ? await this.db.update<Registration>('evento_inscrito', values, { ...this.key(event), inscrito_id: id })
+        : await this.db.insert<Registration>('evento_inscrito', { ...this.key(event), ...values });
+      this.registrations.update(list => [...list.filter(item => item.inscrito_id !== saved.inscrito_id), saved]
+        .sort((a,b) => a.nombre.localeCompare(b.nombre,'es')));
+      this.editingRegistration.set(null);
       this.notice.set('Inscripción guardada.');
     });
   }
 
-  async setPaid(item: Registration) {
-    if (item.ind_pago && !window.confirm('¿Marcar esta entrada como pendiente de pago?')) return;
-    await this.saveRegistration(item, { ind_pago: !item.ind_pago, fecha_pago: item.ind_pago ? null : new Date().toISOString() });
+  async settle(item: Registration) {
+    if (!window.confirm('¿Registrar como pagado el saldo de ' + money(this.balance(item)) + ' de ' + item.nombre + '?')) return;
+    await this.saveRegistration(item, { abono: this.total(item) });
   }
 
   async arrive(item: Registration, input: HTMLInputElement) {

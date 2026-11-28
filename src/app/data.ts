@@ -97,6 +97,8 @@ export interface EventRecord {
   imagen_promo: string | null;
   maestro_ceremonias_id: string | null;
   precio_cena: number | null;
+  monto_persona: number | null;
+  fecha_limite: string | null;
 }
 
 export interface AttendanceMark {
@@ -130,6 +132,11 @@ export interface Registration {
   fecha_pago: string | null;
   ingreso_at: string | null;
   asiste: boolean;
+  telefono: string | null;
+  entradas: number;
+  abono: number;
+  forma_pago: 'sinpe' | 'efectivo' | 'otro' | null;
+  comentarios: string | null;
 }
 
 export const ROLES = [
@@ -138,6 +145,7 @@ export const ROLES = [
 export type ServiceRole = typeof ROLES[number][0];
 export interface Team {
   chapter: string;
+  chapterId: string | null;
   host: string;
   people: { numero_persona: number; nombre: string }[];
   roles: { funcion: ServiceRole; numero_persona: number }[];
@@ -296,11 +304,15 @@ export class Database {
   async team(event: EventRecord): Promise<Team> {
     const key = { org_id: event.org_id, id_evento: event.id_evento };
     const [visits, people, roles] = await Promise.all([
-      this.rows<{ organizacion_visitante: string }>('visita_servicio', key, ['id_evento']),
+      this.rows<{ organizacion_visitante: string; org_visitante_id: string | null }>('visita_servicio', key, ['id_evento']),
       this.rows<Team['people'][number]>('visita_persona', key, ['numero_persona']),
       this.rows<Team['roles'][number]>('visita_funcion', key, ['funcion'])
     ]);
-    return { chapter: visits[0]?.organizacion_visitante ?? '', host: event.maestro_ceremonias_id ?? '', people, roles };
+    return { chapter: visits[0]?.organizacion_visitante ?? '', chapterId: visits[0]?.org_visitante_id ?? null, host: event.maestro_ceremonias_id ?? '', people, roles };
+  }
+
+  organizationCatalog() {
+    return result<{ org_id: string; nombre: string }[]>(this.client.rpc('fihnec_catalogo_organizaciones'));
   }
 
   async posterUrl(path: string): Promise<string> {

@@ -54,8 +54,17 @@ export function teamNotes(team: Team | null, people: Person[]): string[] {
               @for (person of hosts(); track person.persona_id) { <option [value]="person.persona_id">{{person.nombre}}</option> }
             </select>
           </label>
-          <label>Organización visitante <input pInputText name="chapter" [(ngModel)]="chapter" maxlength="180"></label>
-          @if (chapter.trim()) {
+          <label>Organización visitante
+            <select name="chapterChoice" [(ngModel)]="choice">
+              <option value="">Sin visita</option>
+              @for (item of otherOrganizations(); track item.org_id) { <option [value]="item.org_id">{{item.nombre}}</option> }
+              <option value="other">Otra (escribir)</option>
+            </select>
+          </label>
+          @if (choice === 'other') {
+            <label>Nombre de la organización <input pInputText name="chapter" [(ngModel)]="chapter" required maxlength="180"></label>
+          }
+          @if (choice) {
             <label>Personas en la delegación
               <select name="count" [(ngModel)]="count"><option [ngValue]="2">2 personas</option><option [ngValue]="3">3 personas</option></select>
             </label>
@@ -99,6 +108,9 @@ export class ServiceTeam implements OnInit {
   readonly notice = signal('');
   readonly roles = ROLES;
   readonly slots = [1, 2, 3];
+  readonly organizations = signal<{ org_id: string; nombre: string }[]>([]);
+  readonly otherOrganizations = computed(() => this.organizations().filter(item => item.org_id !== this.event().org_id));
+  choice = '';
   host = '';
   chapter = '';
   count = 2;
@@ -116,7 +128,8 @@ export class ServiceTeam implements OnInit {
     this.loading.set(true);
     this.error.set('');
     try {
-      const team = await this.db.team(this.event());
+      const [team, organizations] = await Promise.all([this.db.team(this.event()), this.db.organizationCatalog()]);
+      this.organizations.set(organizations);
       this.team.set(team);
       this.changed.emit(team);
     } catch (error) { this.error.set(errorText(error)); }
@@ -127,6 +140,9 @@ export class ServiceTeam implements OnInit {
     const saved = this.team();
     this.host = saved?.host || '';
     this.chapter = saved?.chapter || '';
+    // Una organización inactiva o escrita a mano se edita como texto.
+    const listed = this.otherOrganizations().some(item => item.org_id === saved?.chapterId);
+    this.choice = listed ? saved!.chapterId! : this.chapter ? 'other' : '';
     this.names = this.slots.map(slot => saved?.people.find(person => person.numero_persona === slot)?.nombre || '');
     this.count = saved?.people.length === 3 ? 3 : 2;
     for (const [role] of this.roles) this.assignments[role] = saved?.roles.find(item => item.funcion === role)?.numero_persona || 0;
@@ -136,7 +152,13 @@ export class ServiceTeam implements OnInit {
 
   async save() {
     if (this.busy()) return;
-    const chapter = this.chapter.trim();
+    const organization = this.otherOrganizations().find(item => item.org_id === this.choice);
+    const chapter = organization?.nombre ?? (this.choice === 'other' ? this.chapter.trim() : '');
+    const chapterId = organization?.org_id ?? null;
+    if (this.choice === 'other' && !chapter) {
+      this.error.set('Escribe el nombre de la organización visitante.');
+      return;
+    }
     const names = this.names.slice(0, this.count).map(name => name.trim());
     const roles = this.roles.map(([funcion]) => ({ funcion, numero_persona: this.assignments[funcion] }));
     if (chapter && (names.some(name => !name) || roles.some(role => !role.numero_persona || role.numero_persona > this.count) ||
@@ -152,10 +174,10 @@ export class ServiceTeam implements OnInit {
       const host = this.host;
       await result(db.client.rpc('fihnec_guardar_equipo', {
         p_org_id: org_id, p_id_evento: id_evento, p_maestro: host || null, p_chapter: chapter,
-        p_names: chapter ? names : [], p_slots: chapter ? roles.map(role => role.numero_persona) : []
+        p_names: chapter ? names : [], p_slots: chapter ? roles.map(role => role.numero_persona) : [], p_org_visitante: chapterId
       }));
       const people = chapter ? names.map((nombre, index) => ({ numero_persona: index + 1, nombre })) : [];
-      const team = { chapter, host, people, roles: chapter ? roles : [] };
+      const team = { chapter, chapterId, host, people, roles: chapter ? roles : [] };
       this.team.set(team);
       this.changed.emit(team);
       this.editing.set(false);
