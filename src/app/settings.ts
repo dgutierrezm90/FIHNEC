@@ -7,7 +7,7 @@ import { Database, DAYS, errorText, localDate, Member, Organization, Person } fr
 import { Users } from './users';
 
 interface Office { miembro_id: string; junta_id: string; anio_inicio: number; anio_fin: number | null }
-interface Role { junta_id: string; descripcion: string }
+interface Role { junta_id: string; descripcion: string; orden: number | null }
 
 @Component({
   selector: 'fihnec-settings',
@@ -42,6 +42,11 @@ interface Role { junta_id: string; descripcion: string }
         <label>Número inicial de evento <input pInputText type="number" min="1" step="1" name="initial" [(ngModel)]="draft.numero_evento_inicial" required>
           <span class="muted">Se usa al crear el primer evento.</span>
         </label>
+        <h3 class="full">Precios</h3>
+        <label>Precio de la cena <input pInputText type="number" min="0" step="0.01" name="dinnerPrice" [(ngModel)]="draft.precio_cena"></label>
+        <label>Cuota mensual de membresía <input pInputText type="number" min="0" step="0.01" name="membershipFee" [(ngModel)]="draft.cuota_membresia"></label>
+        <label>Aporte a la nacional <input pInputText type="number" min="0" step="0.01" name="nationalFee" [(ngModel)]="draft.aporte_nacional"></label>
+        <p class="muted full">Montos en la moneda local. Déjalos vacíos si aún no están definidos.</p>
         <label class="check"><input type="checkbox" name="active" [(ngModel)]="draft.activo"> Organización activa</label>
         <div class="actions full"><button pButton type="submit" [disabled]="form.invalid || busy()">Guardar organización</button></div>
       </form>
@@ -97,7 +102,10 @@ export class Settings implements OnInit {
   readonly members = signal<Member[]>([]);
   readonly board = signal<Office[]>([]);
   readonly roles = signal<Role[]>([]);
-  readonly sortedBoard = computed(() => [...this.board()].sort((a,b) => b.anio_inicio - a.anio_inicio));
+  readonly sortedBoard = computed(() => {
+    const order = new Map(this.roles().map((role, index) => [role.junta_id, index]));
+    return [...this.board()].sort((a,b) => b.anio_inicio - a.anio_inicio || (order.get(a.junta_id) ?? 0) - (order.get(b.junta_id) ?? 0));
+  });
   readonly memberPeople = computed(() => this.people().filter(person => this.members().some(member => member.miembro_id === person.persona_id)));
   draft!: Organization;
   office: Office = { miembro_id: '', junta_id: '', anio_inicio: 0, anio_fin: null };
@@ -124,7 +132,7 @@ export class Settings implements OnInit {
       const [people, members, board, roles] = await Promise.all([
         this.db.people(org_id), this.db.members(org_id),
         this.db.rows<Office>('miembros_junta', { org_id }, ['anio_inicio','junta_id','miembro_id']),
-        this.db.rows<Role>('junta_directiva_tipo', {}, ['descripcion','junta_id'])
+        this.db.rows<Role>('junta_directiva_tipo', {}, ['orden','junta_id'])
       ]);
       this.people.set(people);
       this.members.set(members);

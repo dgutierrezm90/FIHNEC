@@ -18,6 +18,9 @@ export interface Organization {
   hora_reunion: string | null;
   zona_horaria: string;
   numero_evento_inicial: number;
+  precio_cena: number | null;
+  cuota_membresia: number | null;
+  aporte_nacional: number | null;
 }
 
 export interface Access {

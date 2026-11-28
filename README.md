@@ -38,6 +38,10 @@ Para habilitarla en un proyecto Supabase:
 
 Las cuentas nuevas se crean sin contraseña. Cada persona la define con **Recuperar contraseña**.
 
+## Cargos y precios
+
+Aplica `supabase/migrations/20261128000000_fihnec_cargos_y_precios.sql` **antes** de publicar la versión que usa precios. Define los cargos de la junta directiva y agrega por organización el precio de la cena, la cuota de membresía y el aporte a la nacional (**Configuración → Organización**).
+
 ## Importar miembros y pagos
 
 Abre **Membresía → Importar Excel** dentro de la organización de destino. Selecciona **Miembros** o **Cuotas y aportes nacionales** y descarga la plantilla correspondiente. Completa la hoja desde la fila 2, conserva los encabezados y revisa la vista previa antes de confirmar. Se admiten archivos `.xlsx` de hasta 5 MB y 1000 filas.
