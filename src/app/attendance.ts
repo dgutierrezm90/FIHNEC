@@ -7,7 +7,7 @@ import { AttendanceMark, Database, dateLabel, errorText, EventRecord, Member, mo
 import { ExportReport, Report } from './reports';
 import { ServiceTeam, teamNotes } from './team';
 import { Sync } from './sync';
-import { applyFilters, Filter, filterNotes, Filters, FilterValues } from './filters';
+import { applyFilters, Filter, filterNotes, Filters, FilterValues, SavedFilters } from './filters';
 
 interface AttendanceRow { person: Person; member?: Member; mark: AttendanceMark }
 
@@ -63,7 +63,7 @@ const markFields = [['asiste','Asiste'], ['cena','Cena'], ['primera_vez','Primer
           }
           <fihnec-export [report]="report()" />
         </div>
-        <fihnec-filters [filters]="filters" [(values)]="filterValues" [shown]="visible().length" [total]="rows().length" />
+        <fihnec-filters [filters]="filters" [values]="filterValues()" (valuesChange)="setFilters($event)" [shown]="visible().length" [total]="rows().length" />
         @if (closeConfirm() && meeting.estado === 'abierto') {
           <div class="alert actions"><span>Al cerrar, la asistencia queda disponible para consulta.</span>
             <button pButton type="button" [disabled]="busy()" (click)="close()">Confirmar cierre</button>
@@ -146,13 +146,14 @@ export class Attendance implements OnInit {
     const members = new Set(this.members().map(member => member.miembro_id));
     return this.people().filter(person => !members.has(person.persona_id));
   });
-  readonly filterValues = signal<FilterValues>({});
+  private readonly savedFilters = inject(SavedFilters);
+  readonly filterValues = signal<FilterValues>(this.savedFilters.load('asistencia'));
   readonly filters: Filter<AttendanceRow>[] = [
-    { key: 'marca', label: 'Marca', options: [['asiste','Presentes'], ['falta','Sin marcar'], ['cena','Cenan'], ['primera_vez','Primera vez']],
+    { key: 'marca', label: 'Marca', multiple: true, options: [['asiste','Presentes'], ['falta','Sin marcar'], ['cena','Cenan'], ['primera_vez','Primera vez']],
       test: ({ mark }, value) => value === 'falta' ? !mark.asiste : mark[value as keyof typeof emptyMark] },
-    { key: 'quien', label: 'Quiénes', options: [['miembro','Miembros'], ['visitante','Visitantes']],
+    { key: 'quien', label: 'Quiénes', multiple: true, options: [['miembro','Miembros'], ['visitante','Visitantes']],
       test: ({ member }, value) => !!member === (value === 'miembro') },
-    { key: 'tipo', label: 'Tipo', options: [...MEMBER_STATES, ['sin','Sin clasificar']],
+    { key: 'tipo', label: 'Tipo', multiple: true, options: [...MEMBER_STATES, ['sin','Sin clasificar']],
       test: ({ member }, value) => !!member && (member.tipo_estado ?? 'sin') === value }
   ];
   readonly rows = computed<AttendanceRow[]>(() => {
@@ -198,6 +199,11 @@ export class Attendance implements OnInit {
   visitorName = '';
   visitorPhone = '';
   visitorDinner = false;
+
+  setFilters(values: FilterValues) {
+    this.filterValues.set(values);
+    this.savedFilters.save('asistencia', values);
+  }
 
   ngOnInit() { this.planned = nextMeeting(this.org()); void this.load(); }
   date(value: string | null) { return dateLabel(value, this.org().zona_horaria); }

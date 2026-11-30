@@ -52,7 +52,7 @@ Aplica `supabase/migrations/20261130000000_fihnec_equipo_y_eventos.sql` antes de
 
 ## Filtros
 
-Membresía permite filtrar por membresía, estado, tipo y padrino; Pagos añade la cuota del mes elegido y el aporte nacional. Asistencia filtra por marca, miembros o visitantes y tipo; los inscritos de eventos, por pago, quiénes, forma de pago e ingreso. Los reportes exportan la lista filtrada e indican los filtros usados.
+Membresía permite filtrar por membresía, estado, tipo y padrino; Pagos añade la cuota del mes elegido y el aporte nacional. Asistencia filtra por marca, miembros o visitantes y tipo, con varias opciones a la vez, y la selección queda guardada por usuario (en su cuenta y en el equipo); los inscritos de eventos, por pago, quiénes, forma de pago e ingreso. Los reportes exportan la lista filtrada e indican los filtros usados.
 
 ## Uso sin conexión
 
