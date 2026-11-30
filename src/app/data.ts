@@ -161,6 +161,10 @@ export const STATE_LABEL: Record<EventState, string> = {
 // El año de membresía va de octubre a septiembre.
 export const PERIOD_MONTHS = [10, 11, 12, 1, 2, 3, 4, 5, 6, 7, 8, 9] as const;
 export const periodYear = (start: number, month: number) => month >= 10 ? start : start + 1;
+// Meses del periodo que ya llegaron (el actual incluido): son los que se pueden deber.
+export const dueMonths = (start: number, today: string) => PERIOD_MONTHS.filter(month =>
+  periodYear(start, month) + '-' + String(month).padStart(2, '0') <= today.slice(0, 7));
+export const periodStart = (today: string) => Number(today.slice(0, 4)) - (Number(today.slice(5, 7)) >= 10 ? 0 : 1);
 export const money = (value: number) => new Intl.NumberFormat('es-CR', { maximumFractionDigits: 2 }).format(value);
 
 export function localDate(zone: string): string {

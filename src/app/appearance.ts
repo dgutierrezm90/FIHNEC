@@ -70,7 +70,7 @@ export class Preferences {
   selector: 'fihnec-appearance',
   host: { '[class.open]': 'open()' },
   template: `
-    <button type="button" [class]="look()" [attr.aria-expanded]="open()" (click)="open.set(!open())">Letra y colores</button>
+    <button type="button" [class]="look()" [attr.aria-expanded]="open()" (click)="open.set(!open())">{{text()}}</button>
     @if (open()) {
       <div class="appearance">
         <p>Tamaño de letra</p>
@@ -93,6 +93,7 @@ export class Preferences {
 export class AppearancePanel {
   readonly preferences = inject(Preferences);
   readonly look = input<'rail-button' | 'plain'>('rail-button');
+  readonly text = input('Letra y colores');
   readonly open = signal(false);
   readonly scales = SCALES;
   readonly themes = THEMES;

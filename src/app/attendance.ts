@@ -18,7 +18,13 @@ const markFields = [['asiste','Asiste'], ['cena','Cena'], ['primera_vez','Primer
   selector: 'fihnec-attendance',
   imports: [FormsModule, ButtonDirective, InputText, ServiceTeam, ExportReport, Filters],
   template: `
-    <div class="page-heading"><h1>Asistencia</h1>
+    <div class="page-heading"><div>
+        @if (event(); as meeting) { <p class="eyebrow">Reunión n.º {{meeting.numero_evento}} · {{states[meeting.estado]}}</p> }
+        <h1>Asistencia</h1>
+        @if (event(); as meeting) {
+          <p class="muted">{{date(meeting.fecha_evento)}}@if (meeting.apertura) { · Apertura {{date(meeting.apertura)}} }</p>
+        }
+      </div>
       <button pButton type="button" severity="secondary" [disabled]="busy()" (click)="toggleHistory()">{{history() ? 'Reunión vigente' : 'Historial'}}</button>
     </div>
     @if (error()) { <p class="alert error" role="alert">{{error()}}</p> }
@@ -42,12 +48,6 @@ const markFields = [['asiste','Asiste'], ['cena','Cena'], ['primera_vez','Primer
         </section>
       }
       @if (event(); as meeting) {
-        <div class="event-strip">
-          <div><h2 class="numbered">Reunión n.º <strong>{{meeting.numero_evento}}</strong></h2>
-            <p>{{date(meeting.fecha_evento)}}</p>
-            @if (meeting.apertura) { <p class="muted">Apertura {{date(meeting.apertura)}}</p> }
-          </div><span class="status" [class.good]="meeting.estado === 'abierto'">{{states[meeting.estado]}}</span>
-        </div>
         <div class="stats"><span><strong>{{totals().asiste}}</strong> presentes</span>
           <span><strong>{{totals().cena}}</strong> cenas</span><span><strong>{{totals().primera_vez}}</strong> primera vez</span></div>
         <p class="alert">{{dinnerSummary()}}</p>
@@ -89,30 +89,16 @@ const markFields = [['asiste','Asiste'], ['cena','Cena'], ['primera_vez','Primer
           </form>
         }
         @if (visible().length) {
-          <div class="table-wrap desktop-only">
-            <table><thead><tr><th scope="col">Nombre</th><th scope="col">Celular</th>
-              @for (column of columns; track column[0]) { <th scope="col" class="center">{{column[1]}}</th> }
-            </tr></thead><tbody>
-              @for (row of visible(); track row.person.persona_id) {
-                <tr><th scope="row">{{row.person.nombre}}</th><td>{{row.person.celular}}</td>
-                  @for (column of columns; track column[0]) {
-                    <td class="center"><label class="check center">
-                      <input type="checkbox" #desk [checked]="row.mark[column[0]]" [disabled]="busy() || meeting.estado !== 'abierto'"
-                        [attr.aria-label]="column[1] + ': ' + row.person.nombre" (change)="mark(row.person, column[0], desk)">
-                    </label></td>
-                  }
-                </tr>
-              }
-            </tbody></table>
-          </div>
-          <ul class="mobile-only mobile-rows">
+          <ul class="person-list">
             @for (row of visible(); track row.person.persona_id) {
-              <li><strong>{{row.person.nombre}}</strong><p class="muted">{{row.person.celular}}</p>
-                <div class="actions">
+              <li class="person" [class.present]="row.mark.asiste">
+                <div><strong>{{row.person.nombre}}</strong>
+                  <p class="muted">@if (row.person.celular) { {{row.person.celular}} · }{{row.member ? 'Miembro' : 'Visitante'}}</p></div>
+                <div class="toggles">
                   @for (column of columns; track column[0]) {
-                    <label class="check"><input type="checkbox" #mobile [checked]="row.mark[column[0]]"
+                    <label class="toggle"><input type="checkbox" #box [checked]="row.mark[column[0]]"
                       [disabled]="busy() || meeting.estado !== 'abierto'" [attr.aria-label]="column[1] + ': ' + row.person.nombre"
-                      (change)="mark(row.person, column[0], mobile)">{{column[1]}}</label>
+                      (change)="mark(row.person, column[0], box)">{{column[1]}}</label>
                   }
                 </div>
               </li>
@@ -123,7 +109,7 @@ const markFields = [['asiste','Asiste'], ['cena','Cena'], ['primera_vez','Primer
           <fihnec-team [event]="item" [people]="people()" [members]="members()" (changed)="team.set($event)" />
         }
       } @else {
-        <section class="event-strip"><div><h2>Próxima reunión</h2><p class="muted">Selecciona la fecha y la hora para abrir la asistencia.</p></div></section>
+        <section class="card"><h2>Próxima reunión</h2><p class="muted">Selecciona la fecha y la hora para abrir la asistencia.</p></section>
         <form class="surface form-grid inline-form" (ngSubmit)="open()" #next="ngForm">
           <label>Fecha y hora de reunión <input pInputText type="datetime-local" name="time" [(ngModel)]="planned" required></label>
           <div class="actions"><button pButton type="submit" [disabled]="busy() || next.invalid">Abrir reunión</button></div>

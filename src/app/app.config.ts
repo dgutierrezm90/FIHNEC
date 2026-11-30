@@ -25,9 +25,9 @@ const routes: Routes = [
 const Fraternity = definePreset(Aura, {
   semantic: {
     primary: {
-      50: '#e1ece7', 100: '#c6dbd3', 200: '#9dc0b3', 300: '#74a393',
-      400: '#4b8573', 500: '#2f6a58', 600: '#215747', 700: '#17493c',
-      800: '#0f3d33', 900: '#092a23', 950: '#051b16'
+      50: '#eef2f8', 100: '#d9e2f0', 200: '#b5c6e0', 300: '#8aa3ca',
+      400: '#5c7cae', 500: '#3f6094', 600: '#2f4d7d', 700: '#233f69',
+      800: '#173059', 900: '#102341', 950: '#09172d'
     },
     colorScheme: {
       light: { primary: { color: '{primary.800}', hoverColor: '{primary.900}', activeColor: '{primary.950}', contrastColor: '#ffffff' } }

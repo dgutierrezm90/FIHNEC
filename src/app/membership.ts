@@ -2,8 +2,8 @@ import { Component, computed, inject, input, OnInit, signal } from '@angular/cor
 import { FormsModule } from '@angular/forms';
 import { ButtonDirective } from 'primeng/button';
 import { InputText } from 'primeng/inputtext';
-import { Database, Enrollment, errorText, localDate, Member, MemberProfile, membershipAge, MEMBER_STATES, money, MONTHS,
-  normalized, Organization, Payment, PERIOD_MONTHS, periodYear, Person, result } from './data';
+import { Database, dueMonths, Enrollment, errorText, localDate, Member, MemberProfile, membershipAge, MEMBER_STATES, money, MONTHS,
+  normalized, Organization, Payment, PERIOD_MONTHS, periodStart, periodYear, Person, result } from './data';
 import { ExportReport, Report } from './reports';
 import { ExcelImport } from './excel-import';
 import { applyFilters, Filter, filterNotes, Filters, FilterValues } from './filters';
@@ -14,7 +14,10 @@ interface MemberRow { person: Person; member: Member; profile?: MemberProfile; a
   selector: 'fihnec-membership',
   imports: [FormsModule, ButtonDirective, InputText, ExportReport, ExcelImport, Filters],
   template: `
-    <div class="page-heading"><h1>Membresía</h1>
+    <div class="page-heading"><div>
+        @if (tab() === 'payments') { <p class="eyebrow">Periodo Oct {{year()}} – Set {{year() + 1}}</p> }
+        <h1>Membresía</h1>
+      </div>
       <div class="actions">
         <button pButton type="button" [disabled]="loading() || busy()" (click)="openMember()">Nuevo ingreso</button>
         <button pButton type="button" severity="secondary" [disabled]="loading() || busy()" (click)="importing.set(!importing()); joining.set(false)">Importar Excel</button>
@@ -68,7 +71,7 @@ interface MemberRow { person: Person; member: Member; profile?: MemberProfile; a
       @if (tab() === 'payments') {
         <label>Periodo que inicia en <input pInputText class="year" type="number" min="1900" max="9998" [ngModel]="year()"
           (change)="changeYear(yearInput.valueAsNumber)" #yearInput [disabled]="loading() || busy()"></label>
-        <label>Mes <select [ngModel]="month()" (ngModelChange)="month.set($event)">
+        <label>Mes del filtro <select [ngModel]="month()" (ngModelChange)="month.set($event)">
           @for (value of periodMonths; track value) { <option [ngValue]="value">{{months[value - 1]}}</option> }
         </select></label>
       }
@@ -119,9 +122,14 @@ interface MemberRow { person: Person; member: Member; profile?: MemberProfile; a
         }
       </ul>
     } @else {
-      <div class="event-strip"><div><h2 class="numbered small">Periodo de membresía <strong>{{periodLabel()}}</strong></h2>
-        <p class="muted">{{enrolled().size}} en membresía. Cuota: {{amountLabel(org().cuota_membresia)}}. Aporte nacional: {{amountLabel(org().aporte_nacional)}}.</p>
-        <p class="muted">El resumen cuenta a toda la membresía; la búsqueda y los filtros solo cambian la lista.</p></div></div>
+      <div class="stats">
+        <span><strong>{{standing().upToDate}}</strong> al día</span>
+        <span><strong>{{standing().pending}}</strong> con pendientes</span>
+        <span><strong>{{standing().national}}</strong> aporte nacional</span>
+      </div>
+      <p class="muted">{{enrolled().size}} en membresía. Cuota: {{amountLabel(org().cuota_membresia)}}. Aporte nacional: {{amountLabel(org().aporte_nacional)}}.
+        Se cuentan como pendientes los meses sin pago hasta el mes actual.</p>
+      <p class="muted">El resumen cuenta a toda la membresía; la búsqueda y los filtros solo cambian la lista.</p>
       @if (org().cuota_membresia === null || org().aporte_nacional === null) {
         <p class="alert">Define la cuota y el aporte nacional en Configuración para calcular lo esperado y el saldo.</p>
       }
@@ -139,58 +147,45 @@ interface MemberRow { person: Person; member: Member; profile?: MemberProfile; a
       </tbody></table></div>
       @if (!allPayers().length) { <p class="alert">No hay personas en membresía para mostrar. Márcalas en la pestaña Miembros.</p> }
       @else if (!payers().length) { <p class="alert">Nadie coincide con la búsqueda y los filtros.</p> }
-      @if (editing(); as payment) {
-        <form class="surface form-grid inline-form" (ngSubmit)="savePayment(payment)" #pay="ngForm">
-          <h2 class="full">{{payment.name}} / {{payment.month ? months[payment.month - 1] + ' ' + payment.anio : 'Aporte nacional ' + periodLabel()}}</h2>
-          <label class="check"><input type="checkbox" name="paid" [(ngModel)]="paid"> Pagado</label>
-          @if (paid) { <label>Fecha de pago <input pInputText type="date" required name="paidDate" [(ngModel)]="payDate"></label> }
-          <div class="actions full"><button pButton type="submit" [disabled]="pay.invalid || busy()">Guardar pago</button>
-            <button pButton type="button" severity="secondary" [disabled]="busy()" (click)="editing.set(null)">Cancelar</button></div>
-        </form>
-      }
-      <p class="muted legend desktop-only">✓ Pagado / ○ Pendiente</p>
-      <div class="table-wrap desktop-only"><table class="pay-table"><thead><tr>
-        <th scope="col">Miembro</th>
-        @for (month of periodMonths; track month) { <th class="center" scope="col">{{months[month - 1]}}</th> }
-        <th scope="col">Aporte nacional</th>
-      </tr></thead><tbody>
+      @else { <p class="muted legend">✓ Pagado · ○ Pendiente · Toca un mes para registrar el pago.</p> }
+      <ul class="member-list">
         @for (row of payers(); track row.member.miembro_id) {
-          <tr><th scope="row">{{row.person.nombre}} @if (!enrolled().has(row.member.miembro_id)) { <small class="muted">Fuera de la lista</small> }</th>
-            @for (month of periodMonths; track month) {
-              @let payment = paymentFor(row.member.miembro_id,month);
-              <td class="center"><button class="pay-cell" type="button" [class.paid]="payment?.ind_pago"
-                [attr.aria-label]="row.person.nombre + ', ' + months[month - 1] + ', ' + status(payment)"
-                [disabled]="busy()" (click)="edit(row.member.miembro_id,row.person.nombre,month)">{{payment?.ind_pago ? '✓' : '○'}}</button></td>
-            }
-            @let annual = paymentFor(row.member.miembro_id);
-            <td><button class="status status-button" [class.good]="annual?.ind_pago" [class.due]="!annual?.ind_pago"
-              type="button" [disabled]="busy()" (click)="edit(row.member.miembro_id,row.person.nombre)">{{status(annual)}}</button></td>
-          </tr>
-        }
-      </tbody></table></div>
-      <div class="mobile-only">
-        <ul class="mobile-rows">
-          @for (row of payers(); track row.member.miembro_id) {
-            @let monthly = paymentFor(row.member.miembro_id,month());
-            @let annual = paymentFor(row.member.miembro_id);
-            <li><strong>{{row.person.nombre}}</strong>
-              <div class="actions">
-                <button class="status status-button" type="button" [class.good]="monthly?.ind_pago" [class.due]="!monthly?.ind_pago"
-                  [disabled]="busy()" (click)="edit(row.member.miembro_id,row.person.nombre,month())">Cuota: {{status(monthly)}}</button>
-                <button class="status status-button" type="button" [class.good]="annual?.ind_pago" [class.due]="!annual?.ind_pago"
-                  [disabled]="busy()" (click)="edit(row.member.miembro_id,row.person.nombre)">Nacional: {{status(annual)}}</button>
+          @let id = row.member.miembro_id;
+          @let annual = paymentFor(id);
+          @let owed = owes(id);
+          <li class="card member">
+            <header>
+              <div><h3>{{row.person.nombre}}</h3>
+                @if (!enrolled().has(id)) { <p class="muted">Fuera de la lista</p> }
+                @else if (owed) { <p class="owes">Debe {{owed}} {{owed === 1 ? 'mes' : 'meses'}}</p> }
+                @else { <p class="muted">Al día</p> }
               </div>
-              <details class="annual"><summary>Detalle anual</summary>
-                <dl class="service-grid roles">
-                  @for (value of periodMonths; track value) {
-                    <div><dt>{{months[value - 1]}}</dt><dd>{{status(paymentFor(row.member.miembro_id,value))}}</dd></div>
-                  }
-                </dl>
-              </details>
-            </li>
-          }
-        </ul>
-      </div>
+              <button class="status status-button" [class.good]="annual?.ind_pago" [class.due]="!annual?.ind_pago" type="button"
+                [disabled]="busy()" (click)="edit(id, row.person.nombre)">Nacional: {{status(annual)}}</button>
+            </header>
+            <div class="months">
+              @for (month of periodMonths; track month) {
+                @let payment = paymentFor(id, month);
+                <button class="month" type="button" [class.paid]="payment?.ind_pago" [class.late]="isLate(id, month)"
+                  [attr.aria-label]="row.person.nombre + ', ' + months[month - 1] + ', ' + status(payment)"
+                  [disabled]="busy()" (click)="edit(id, row.person.nombre, month)">
+                  <span>{{months[month - 1]}}</span><span aria-hidden="true">{{payment?.ind_pago ? '✓' : '○'}}</span></button>
+              }
+            </div>
+            @if (editing(); as current) {
+              @if (current.id === id) {
+                <form class="surface form-grid inline-form" (ngSubmit)="savePayment(current)" #pay="ngForm">
+                  <h2 class="full">{{current.month ? months[current.month - 1] + ' ' + current.anio : 'Aporte nacional ' + periodLabel()}}</h2>
+                  <label class="check"><input type="checkbox" name="paid" [(ngModel)]="paid"> Pagado</label>
+                  @if (paid) { <label>Fecha de pago <input pInputText type="date" required name="paidDate" [(ngModel)]="payDate"></label> }
+                  <div class="actions full"><button pButton type="submit" [disabled]="pay.invalid || busy()">Guardar pago</button>
+                    <button pButton type="button" severity="secondary" [disabled]="busy()" (click)="editing.set(null)">Cancelar</button></div>
+                </form>
+              }
+            }
+          </li>
+        }
+      </ul>
     }
   `
 })
@@ -269,6 +264,13 @@ export class Membership implements OnInit {
       { label: 'Saldo', values: collected.map((value, i) => { const due = expected[i]; return show(due === null ? null : value - due); }) }
     ];
   });
+  // Meses ya vencidos del periodo elegido, y quién tiene cada uno sin pagar.
+  readonly due = computed(() => dueMonths(this.year(), localDate(this.org().zona_horaria)));
+  readonly standing = computed(() => {
+    const ids = [...this.enrolled()];
+    const upToDate = ids.filter(id => !this.owes(id)).length;
+    return { upToDate, pending: ids.length - upToDate, national: ids.filter(id => this.paymentFor(id)?.ind_pago).length };
+  });
   readonly visitors = computed(() => {
     const ids = new Set(this.members().map(member => member.miembro_id));
     return this.people().filter(person => !ids.has(person.persona_id));
@@ -320,9 +322,8 @@ export class Membership implements OnInit {
   ngOnInit() {
     const today = localDate(this.org().zona_horaria);
     this.joinDate = today;
-    const month = Number(today.slice(5, 7));
-    this.year.set(Number(today.slice(0, 4)) - (month >= 10 ? 0 : 1));
-    this.month.set(month);
+    this.year.set(periodStart(today));
+    this.month.set(Number(today.slice(5, 7)));
     void this.load();
   }
 
@@ -332,6 +333,10 @@ export class Membership implements OnInit {
     return applyFilters(found, this.filters(), this.filterValues());
   }
 
+  owes(id: string) { return this.due().filter(month => !this.paymentFor(id, month)?.ind_pago).length; }
+  isLate(id: string, month: typeof PERIOD_MONTHS[number]) {
+    return this.enrolled().has(id) && this.due().includes(month) && !this.paymentFor(id, month)?.ind_pago;
+  }
   paymentFor(id: string, month = 0) { return this.paymentIndex().get(id + '/' + this.yearOf(month) + '/' + month); }
   yearOf(month = 0) { return month ? periodYear(this.year(), month) : this.year(); }
   amountLabel(value: number | null) { return value === null ? 'sin definir' : money(value); }

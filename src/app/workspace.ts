@@ -8,6 +8,9 @@ import { Attendance } from './attendance';
 import { Membership } from './membership';
 import { Events } from './events';
 import { Settings } from './settings';
+import { Home } from './home';
+import { Guide } from './guide';
+import { Icon } from './icon';
 import { AppearancePanel } from './appearance';
 import { Sync } from './sync';
 import { SyncBar } from './sync-bar';
@@ -15,18 +18,22 @@ import { SyncBar } from './sync-bar';
 type Assigned = { organization: Organization; access: Access };
 
 @Component({
-  imports: [RouterLink, ButtonDirective, InputText, FormsModule, AppearancePanel],
+  imports: [RouterLink, ButtonDirective, InputText, FormsModule, AppearancePanel, Guide],
   template: `
     <div class="shell">
     <header class="rail">
-      <span class="brand"><img src="/fihnec-logo.png" alt="Emblema de FIHNEC" width="52" height="52"> FIHNEC</span>
-      <p>Gestión de capítulos y avances</p>
+      <div class="rail-head">
+        <span class="brand alone"><img src="/fihnec-logo.png" alt="Emblema de FIHNEC" width="48" height="48">
+          <span class="brand-text">FIHNEC<small>Gestión de capítulos</small></span></span>
+        <fihnec-appearance class="head-appearance" text="Letra" />
+      </div>
       <div class="rail-foot">
         <fihnec-appearance />
         <button class="rail-button" type="button" (click)="logout()">Salir</button>
       </div>
     </header>
     <main class="workspace directory">
+      <fihnec-guide screen="organizaciones" [admin]="globalAdmin()" />
       <div class="page-heading">
         <h1>{{globalAdmin() ? 'Administración de organizaciones' : 'Mis organizaciones'}}</h1>
         @if (globalAdmin()) {
@@ -62,7 +69,7 @@ type Assigned = { organization: Organization; access: Access };
               @if (!org.activo) { / Inactivo }
             </p></div>
             <div class="actions">
-              @if (org.activo) { <a pButton [routerLink]="['/org',org.org_id,'asistencia']">Abrir</a> }
+              @if (org.activo) { <a pButton [routerLink]="['/org',org.org_id,'inicio']">Abrir</a> }
               @if (item.access.es_admin) { <a pButton severity="secondary" [routerLink]="['/org',org.org_id,'configuracion']">Configurar</a> }
             </div>
           </li>
@@ -125,25 +132,36 @@ export class Organizations implements OnInit {
 }
 
 @Component({
-  imports: [RouterLink, Attendance, Membership, Events, Settings, ButtonDirective, AppearancePanel, SyncBar],
+  imports: [RouterLink, Home, Attendance, Membership, Events, Settings, ButtonDirective, AppearancePanel, SyncBar, Icon, Guide],
   template: `
     <div class="shell">
     <header class="rail">
-      <span class="brand"><img src="/fihnec-logo.png" alt="Emblema de FIHNEC" width="52" height="52"> FIHNEC</span>
+      <div class="rail-head">
+        <span class="brand"><img src="/fihnec-logo.png" alt="Emblema de FIHNEC" width="48" height="48">
+          <span class="brand-text">FIHNEC<small>Gestión de capítulos</small></span></span>
+        @if (current(); as item) {
+          <div class="org-switch">
+            <select #choice aria-label="Organización" (change)="switchTo(choice.value)">
+              @for (entry of assigned(); track entry.organization.org_id) {
+                <option [value]="entry.organization.org_id" [selected]="entry.organization.org_id === item.organization.org_id">{{entry.organization.nombre}}</option>
+              }
+            </select>
+          </div>
+        }
+        <fihnec-appearance class="head-appearance" text="Letra" />
+      </div>
       @if (current(); as item) {
-        <div>
-          <p class="rail-org">{{ item.organization.nombre }}</p>
-          <a class="rail-switch" routerLink="/organizaciones">Cambiar organización</a>
-        </div>
         <nav class="rail-nav" aria-label="Módulos de la organización">
           @for (entry of menu(); track entry.path) {
-            <a [routerLink]="['/org', item.organization.org_id, entry.path]"
-              [attr.aria-current]="section() === entry.path ? 'page' : null">{{entry.label}}</a>
+            <a [routerLink]="['/org', item.organization.org_id, entry.path]" [attr.aria-label]="entry.label"
+              [attr.aria-current]="section() === entry.path ? 'page' : null">
+              <fihnec-icon [name]="entry.path" /><span class="long">{{entry.label}}</span><span class="short">{{entry.short}}</span></a>
           }
         </nav>
       }
       <div class="rail-foot">
         <fihnec-appearance />
+        <a routerLink="/organizaciones">Mis organizaciones</a>
         <button class="rail-button" type="button" (click)="logout()">Salir</button>
       </div>
     </header>
@@ -156,9 +174,11 @@ export class Organizations implements OnInit {
       } @else if (current(); as item) {
         @if (allowed()) {
           <fihnec-sync-bar [org]="item.organization" [access]="item.access" />
+          <fihnec-guide [screen]="section()" />
           @for (screen of screens(); track screen.key) {
             @let org = screen.org;
             @switch (section()) {
+              @case ('inicio') { <fihnec-home [org]="org" [access]="item.access" /> }
               @case ('asistencia') { <fihnec-attendance [org]="org" /> }
               @case ('membresia') { <fihnec-membership [org]="org" /> }
               @case ('eventos') { <fihnec-events [org]="org" /> }
@@ -194,10 +214,11 @@ export class Workspace implements OnInit {
     if (!item) return [];
     const { organization, access } = item;
     return [
-      { path: 'asistencia', label: 'Asistencia', visible: organization.activo },
-      { path: 'membresia', label: 'Membresía', visible: organization.activo && access.gestiona_membresia },
-      { path: 'eventos', label: 'Eventos especiales', visible: organization.activo && (access.gestiona_eventos || access.gestiona_membresia) },
-      { path: 'configuracion', label: 'Configuración', visible: access.es_admin }
+      { path: 'inicio', label: 'Inicio', short: 'Inicio', visible: organization.activo },
+      { path: 'asistencia', label: 'Asistencia', short: 'Asistencia', visible: organization.activo },
+      { path: 'membresia', label: 'Membresía', short: 'Membresía', visible: organization.activo && access.gestiona_membresia },
+      { path: 'eventos', label: 'Eventos especiales', short: 'Eventos', visible: organization.activo && (access.gestiona_eventos || access.gestiona_membresia) },
+      { path: 'configuracion', label: 'Configuración', short: 'Ajustes', visible: access.es_admin }
     ].filter(entry => entry.visible);
   });
   readonly allowed = computed(() => this.menu().some(entry => entry.path === this.section()));
@@ -210,6 +231,9 @@ export class Workspace implements OnInit {
     catch (error) { this.error.set(errorText(error)); }
     finally { this.loading.set(false); }
   }
+
+  // Mantiene el módulo abierto; si la otra organización no lo tiene, la pantalla lo avisa.
+  switchTo(id: string) { void this.router.navigate(['/org', id, this.section()]); }
 
   replaceOrganization(organization: Organization) {
     this.assigned.update(items => items.map(item => item.organization.org_id === organization.org_id ? { ...item, organization } : item));

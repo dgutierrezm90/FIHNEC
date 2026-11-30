@@ -60,11 +60,15 @@ La aplicación se puede abrir sin internet (service worker, solo en la versión 
 
 ## Diseño y accesibilidad
 
-La interfaz usa Atkinson Hyperlegible Next y Young Serif (Google Fonts). Las preferencias de cada persona se describen en **Apariencia**.
+La interfaz usa azul marino y dorado, con Atkinson Hyperlegible Next y Bricolage Grotesque (Google Fonts). En teléfono los módulos quedan en una barra inferior. **Inicio** resume la reunión vigente; en membresía, "Debe N meses" cuenta los meses sin pago desde octubre hasta el mes actual, incluido. Las preferencias de cada persona se describen en **Apariencia**.
 
 ## Apariencia
 
 El botón **Letra y colores** permite a cada persona elegir la escala (90 a 150 %) y el tema (claro, oscuro o automático). La preferencia se guarda en los metadatos de su cuenta y en el dispositivo; no requiere migración.
+
+## Ayuda para usuarios nuevos
+
+Cada pantalla abre una guía por pasos la primera vez; "Muéstrame" resalta el botón de cada paso y "Ayuda" la vuelve a abrir. Lo ya visto se guarda en los metadatos de la cuenta y en el dispositivo. Los textos están en `src/app/guide-content.ts`: si cambia el nombre de un botón, hay que actualizarlo ahí.
 
 ## Importar miembros y pagos
 

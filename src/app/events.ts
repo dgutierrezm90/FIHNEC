@@ -20,7 +20,10 @@ function emptyRegistration() {
   selector: 'fihnec-events',
   imports: [FormsModule, ButtonDirective, InputText, Participants, ExportReport, Filters],
   template: `
-    <div class="page-heading"><h1>Eventos especiales</h1>
+    <div class="page-heading"><div>
+        @if (event()) { <p class="eyebrow">Eventos especiales</p> }
+        <h1>{{event()?.motivo || 'Eventos especiales'}}</h1>
+      </div>
       <button pButton type="button" [disabled]="loading() || busy()" (click)="editEvent()">Nuevo evento</button>
     </div>
     @if (error()) { <p class="alert error" role="alert">{{error()}}</p> }
@@ -55,16 +58,28 @@ function emptyRegistration() {
         </form>
       }
       @if (event(); as selected) {
-        <div class="event-strip">
-          <div><p class="numbered">Evento n.º <strong>{{selected.numero_evento}}</strong></p><h2>{{selected.motivo}}</h2><p>{{date(selected.fecha_evento)}}</p>
+        <div class="event-top">
+          <section class="card" aria-label="Resumen del evento">
+            <div class="subheading">
+              <p><strong>Evento n.º {{selected.numero_evento}}</strong> · {{date(selected.fecha_evento)}}</p>
+              <span class="status" [class.good]="selected.estado === 'abierto'" [class.due]="full()">{{full() ? 'Completo' : states[selected.estado]}}</span>
+            </div>
             @if (selected.fecha_limite) { <p class="muted">Inscripción hasta el {{selected.fecha_limite}}</p> }
-          </div>
-          <span class="status" [class.good]="selected.estado === 'abierto'" [class.due]="full()">{{full() ? 'Completo' : states[selected.estado]}}</span>
-        </div>
-        <div class="stats">
-          <span><strong>{{selected.cupos}}</strong> cupos</span><span><strong>{{tickets()}}</strong> entradas</span>
-          <span><strong>{{(selected.cupos ?? 0) - tickets()}}</strong> disponibles</span>
-          <span><strong>{{registrations().length}}</strong> inscritos</span><span><strong>{{arrivedCount()}}</strong> ingresaron</span>
+            <p class="quota"><strong>{{tickets()}}</strong> de {{selected.cupos}} cupos · {{(selected.cupos ?? 0) - tickets()}} disponibles</p>
+            <progress [value]="tickets()" [max]="selected.cupos || 1" aria-label="Cupos ocupados"></progress>
+            <p class="muted">{{registrations().length}} inscritos · {{paidCount()}} pagados · {{arrivedCount()}} ingresaron</p>
+          </section>
+          <aside class="poster" aria-label="Anuncio del evento">
+            @if (poster(); as image) { <img class="poster-image" [src]="image" [alt]="'Pancarta de ' + selected.motivo"> }
+            @else { <img class="brand-logo" src="/fihnec-logo.png" alt="Emblema de FIHNEC" width="44" height="44"> }
+            <h2>{{selected.motivo}}</h2><p>{{date(selected.fecha_evento)}}</p><p>{{org().nombre}}</p>
+            @if (poster()) {
+              <div class="actions">
+                <button pButton type="button" [disabled]="busy()" (click)="share()">Compartir pancarta</button>
+                <button pButton type="button" [disabled]="busy()" (click)="downloadPoster()">Descargar</button>
+              </div>
+            }
+          </aside>
         </div>
         @if (selected.monto_persona === null) {
           <p class="alert">Este evento no tiene monto por persona. Edítalo para calcular totales y saldos.</p>
@@ -77,7 +92,7 @@ function emptyRegistration() {
           <button type="button" [attr.aria-pressed]="view() === 'list'" (click)="view.set('list')">Levantamiento</button>
           <button type="button" [attr.aria-pressed]="view() === 'entry'" (click)="view.set('entry')">Ingreso</button>
         </div>
-        <div class="event-grid">
+        <div>
           <div>
             @if (view() === 'detail') {
               <div class="actions">
@@ -182,15 +197,6 @@ function emptyRegistration() {
               }
             }
           </div>
-          <aside class="poster" aria-label="Anuncio del evento">
-            @if (poster(); as image) { <img class="poster-image" [src]="image" [alt]="'Pancarta de ' + selected.motivo"> }
-            @else { <img class="brand-logo" src="/fihnec-logo.png" alt="Emblema de FIHNEC" width="44" height="44"> }
-            <h2>{{selected.motivo}}</h2><p>{{date(selected.fecha_evento)}}</p><p>{{org().nombre}}</p>
-            @if (poster()) {
-              <button pButton type="button" severity="secondary" [disabled]="busy()" (click)="share()">Compartir pancarta</button>
-              <button pButton type="button" severity="secondary" [disabled]="busy()" (click)="downloadPoster()">Descargar</button>
-            }
-          </aside>
         </div>
         @for (item of [selected]; track item.id_evento) {
           <fihnec-participants [event]="item" [people]="people()" [members]="members()" (changed)="program.set($event)" />
@@ -232,6 +238,7 @@ export class Events implements OnInit {
   readonly collected = computed(() => this.registrations().reduce((sum, item) => sum + Number(item.abono), 0));
   // Un abono de más en una inscripción no compensa la deuda de otra.
   readonly pending = computed(() => this.registrations().reduce((sum, item) => sum + this.balance(item), 0));
+  readonly paidCount = computed(() => this.registrations().filter(item => item.ind_pago).length);
   readonly arrivedCount = computed(() => this.registrations().filter(item => item.asiste).length);
   readonly activePeople = computed(() => {
     const ids = new Set(this.members().filter(member => member.activo).map(member => member.miembro_id));
