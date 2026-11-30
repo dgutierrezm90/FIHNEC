@@ -8,17 +8,24 @@ import { Attendance } from './attendance';
 import { Membership } from './membership';
 import { Events } from './events';
 import { Settings } from './settings';
+import { AppearancePanel } from './appearance';
+import { Sync } from './sync';
+import { SyncBar } from './sync-bar';
 
 type Assigned = { organization: Organization; access: Access };
 
 @Component({
-  imports: [RouterLink, ButtonDirective, InputText, FormsModule],
+  imports: [RouterLink, ButtonDirective, InputText, FormsModule, AppearancePanel],
   template: `
-    <header class="topbar"><div class="topbar-inner">
-      <img class="brand-logo" src="/fihnec-logo.png" alt="Emblema de FIHNEC" width="44" height="44">
-      <div><strong>FIHNEC</strong><span>Gestión de capítulos y avances</span></div>
-      <button class="topbar-action" type="button" (click)="logout()">Salir</button>
-    </div></header>
+    <div class="shell">
+    <header class="rail">
+      <span class="brand"><img src="/fihnec-logo.png" alt="Emblema de FIHNEC" width="52" height="52"> FIHNEC</span>
+      <p>Gestión de capítulos y avances</p>
+      <div class="rail-foot">
+        <fihnec-appearance />
+        <button class="rail-button" type="button" (click)="logout()">Salir</button>
+      </div>
+    </header>
     <main class="workspace directory">
       <div class="page-heading">
         <h1>{{globalAdmin() ? 'Administración de organizaciones' : 'Mis organizaciones'}}</h1>
@@ -62,10 +69,12 @@ type Assigned = { organization: Organization; access: Access };
         }
       </ul>
     </main>
+    </div>
   `
 })
 export class Organizations implements OnInit {
   private readonly db = inject(Database);
+  private readonly sync = inject(Sync);
   private readonly router = inject(Router);
   readonly assigned = signal<Assigned[]>([]);
   readonly loading = signal(true);
@@ -110,31 +119,34 @@ export class Organizations implements OnInit {
   }
 
   async logout() {
-    const { error } = await this.db.client.auth.signOut({ scope: 'local' });
-    if (error) this.error.set(errorText(error));
-    else await this.router.navigateByUrl('/');
+    try { if (await this.sync.logout()) await this.router.navigateByUrl('/'); }
+    catch (error) { this.error.set(errorText(error)); }
   }
 }
 
 @Component({
-  imports: [RouterLink, Attendance, Membership, Events, Settings, ButtonDirective],
+  imports: [RouterLink, Attendance, Membership, Events, Settings, ButtonDirective, AppearancePanel, SyncBar],
   template: `
-    <header class="topbar"><div class="topbar-inner">
-      <img class="brand-logo" src="/fihnec-logo.png" alt="Emblema de FIHNEC" width="44" height="44">
-      <div><strong>FIHNEC</strong><span>Gestión de capítulos y avances</span></div>
+    <div class="shell">
+    <header class="rail">
+      <span class="brand"><img src="/fihnec-logo.png" alt="Emblema de FIHNEC" width="52" height="52"> FIHNEC</span>
       @if (current(); as item) {
-        <a class="org-link" routerLink="/organizaciones" aria-label="Cambiar organización">{{ item.organization.nombre }}</a>
+        <div>
+          <p class="rail-org">{{ item.organization.nombre }}</p>
+          <a class="rail-switch" routerLink="/organizaciones">Cambiar organización</a>
+        </div>
+        <nav class="rail-nav" aria-label="Módulos de la organización">
+          @for (entry of menu(); track entry.path) {
+            <a [routerLink]="['/org', item.organization.org_id, entry.path]"
+              [attr.aria-current]="section() === entry.path ? 'page' : null">{{entry.label}}</a>
+          }
+        </nav>
       }
-      <button class="topbar-action" type="button" (click)="logout()">Salir</button>
-    </div></header>
-    @if (current(); as item) {
-      <div class="module-bar"><nav class="workspace nav" aria-label="Módulos de la organización">
-        @for (entry of menu(); track entry.path) {
-          <a [routerLink]="['/org', item.organization.org_id, entry.path]"
-            [attr.aria-current]="section() === entry.path ? 'page' : null">{{entry.label}}</a>
-        }
-      </nav></div>
-    }
+      <div class="rail-foot">
+        <fihnec-appearance />
+        <button class="rail-button" type="button" (click)="logout()">Salir</button>
+      </div>
+    </header>
     <main class="workspace">
       @if (error()) {
         <p class="alert error" role="alert">{{error()}}</p>
@@ -143,7 +155,9 @@ export class Organizations implements OnInit {
         <p class="alert" role="status">Cargando organización…</p>
       } @else if (current(); as item) {
         @if (allowed()) {
-          @for (org of [item.organization]; track org.org_id) {
+          <fihnec-sync-bar [org]="item.organization" [access]="item.access" />
+          @for (screen of screens(); track screen.key) {
+            @let org = screen.org;
             @switch (section()) {
               @case ('asistencia') { <fihnec-attendance [org]="org" /> }
               @case ('membresia') { <fihnec-membership [org]="org" /> }
@@ -157,10 +171,12 @@ export class Organizations implements OnInit {
         <a routerLink="/organizaciones">Volver a mis organizaciones</a>
       }
     </main>
+    </div>
   `
 })
 export class Workspace implements OnInit {
   private readonly db = inject(Database);
+  private readonly sync = inject(Sync);
   private readonly router = inject(Router);
   readonly orgId = input.required<string>();
   readonly section = input.required<string>();
@@ -168,6 +184,11 @@ export class Workspace implements OnInit {
   readonly loading = signal(true);
   readonly error = signal('');
   readonly current = computed(() => this.assigned().find(item => item.organization.org_id === this.orgId()));
+  // La clave cambia cuando el servidor rechaza algo: la pantalla se vuelve a crear y relee los datos.
+  readonly screens = computed(() => {
+    const item = this.current();
+    return item ? [{ key: item.organization.org_id + '/' + this.sync.rejections(), org: item.organization }] : [];
+  });
   readonly menu = computed(() => {
     const item = this.current();
     if (!item) return [];
@@ -195,8 +216,7 @@ export class Workspace implements OnInit {
   }
 
   async logout() {
-    const { error } = await this.db.client.auth.signOut({ scope: 'local' });
-    if (error) this.error.set(errorText(error));
-    else await this.router.navigateByUrl('/');
+    try { if (await this.sync.logout()) await this.router.navigateByUrl('/'); }
+    catch (error) { this.error.set(errorText(error)); }
   }
 }

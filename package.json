@@ -2,7 +2,9 @@
   "name": "fihnec",
   "version": "1.0.0",
   "private": true,
-  "engines": { "node": "24.x" },
+  "engines": {
+    "node": "24.x"
+  },
   "scripts": {
     "prestart": "node scripts/configure.mjs",
     "start": "ng serve",
@@ -16,6 +18,7 @@
     "@angular/forms": "~22.1.0",
     "@angular/platform-browser": "~22.1.0",
     "@angular/router": "~22.1.0",
+    "@angular/service-worker": "~22.1.0",
     "@js-temporal/polyfill": "^0.5.1",
     "@primeuix/themes": "^3.1.1",
     "@supabase/supabase-js": "^2.119.2",

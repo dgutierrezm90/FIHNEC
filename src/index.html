@@ -7,6 +7,20 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="Gestión de asistencia, membresía y eventos de FIHNEC.">
   <link rel="icon" href="/fihnec-logo.png">
+  <meta name="theme-color" content="#0f3d33">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/icono-192.png">
+  <script>
+    // Aplica la apariencia guardada antes de pintar, para evitar un destello claro.
+    try {
+      var saved = JSON.parse(localStorage.getItem('fihnec-apariencia')) || {};
+      var dark = saved.tema === 'oscuro' || (saved.tema === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
+      document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+      if (saved.escala >= 90 && saved.escala <= 150) document.documentElement.style.setProperty('--scale', saved.escala / 100);
+    } catch (e) {}
+  </script>
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Next:wght@400;700;800&family=Young+Serif&display=swap">
 </head>
 <body><fihnec-root></fihnec-root></body>
 </html>

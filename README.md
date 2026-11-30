@@ -50,6 +50,22 @@ Aplica `supabase/migrations/20261129000000_fihnec_membresia_y_cenas.sql` antes d
 
 Aplica `supabase/migrations/20261130000000_fihnec_equipo_y_eventos.sql` antes de publicar. En reuniones, la organización visitante se elige entre las organizaciones activas o se escribe. Los eventos especiales piden monto por persona; el **levantamiento** registra entradas y abonos, y el estado de pago se calcula a partir de ellos.
 
+## Filtros
+
+Membresía permite filtrar por membresía, estado, tipo y padrino; Pagos añade la cuota del mes elegido y el aporte nacional. Asistencia filtra por marca, miembros o visitantes y tipo; los inscritos de eventos, por pago, quiénes, forma de pago e ingreso. Los reportes exportan la lista filtrada e indican los filtros usados.
+
+## Uso sin conexión
+
+La aplicación se puede abrir sin internet (service worker, solo en la versión publicada). Antes del evento, con señal, usa **Preparar para usar sin conexión** en la organización. Sin señal se puede consultar lo descargado, marcar asistencia y cenas, registrar visitantes y marcar el ingreso a eventos especiales; los cambios quedan en el equipo (IndexedDB) y se envían al volver la conexión. Lo que el servidor rechaza queda en **Por revisar**. Abrir o cerrar reuniones, inscribir, cobrar y el resto de pantallas necesitan internet. Al salir se borra la copia local; los cambios sin enviar se conservan. No requiere migraciones.
+
+## Diseño y accesibilidad
+
+La interfaz usa Atkinson Hyperlegible Next y Young Serif (Google Fonts). Las preferencias de cada persona se describen en **Apariencia**.
+
+## Apariencia
+
+El botón **Letra y colores** permite a cada persona elegir la escala (90 a 150 %) y el tema (claro, oscuro o automático). La preferencia se guarda en los metadatos de su cuenta y en el dispositivo; no requiere migración.
+
 ## Importar miembros y pagos
 
 Abre **Membresía → Importar Excel** dentro de la organización de destino. Selecciona **Miembros** o **Cuotas y aportes nacionales** y descarga la plantilla correspondiente. Completa la hoja desde la fila 2, conserva los encabezados y revisa la vista previa antes de confirmar. Se admiten archivos `.xlsx` de hasta 5 MB y 1000 filas.

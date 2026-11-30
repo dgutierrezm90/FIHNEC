@@ -4,9 +4,10 @@ import { Router } from '@angular/router';
 import { ButtonDirective } from 'primeng/button';
 import { InputText } from 'primeng/inputtext';
 import { Database, errorText } from './data';
+import { AppearancePanel } from './appearance';
 
 @Component({
-  imports: [FormsModule, InputText, ButtonDirective],
+  imports: [FormsModule, InputText, ButtonDirective, AppearancePanel],
   template: `
     <main class="login-layout">
       <section class="login-brand">
@@ -42,6 +43,7 @@ import { Database, errorText } from './data';
             </button>
           }
         </form>
+        <fihnec-appearance look="plain" />
       </section>
     </main>
   `

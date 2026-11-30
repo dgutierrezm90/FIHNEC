@@ -2,6 +2,7 @@ import { Injectable, signal } from '@angular/core';
 import { createClient, Session } from '@supabase/supabase-js';
 import { Temporal } from '@js-temporal/polyfill';
 import { runtimeConfig } from './runtime-config';
+import { isTransient, KEYS, Match, overlay, queued, readValue, recall, remember, Row as LocalRow, withTimeout, writeValue } from './local';
 
 export interface Organization {
   org_id: string;
@@ -196,14 +197,24 @@ export function errorText(error: unknown): string {
     const message = error.message;
     if (/invalid login credentials/i.test(message)) return 'Revisa tu correo y contraseña.';
     if (/row-level security|permission denied/i.test(message)) return 'Tu cuenta no tiene permiso para realizar esta operación.';
-    if (/failed to fetch|networkerror/i.test(message)) return 'No se pudo conectar con Supabase. Revisa tu conexión y vuelve a intentar.';
+    if (/failed to fetch|networkerror|load failed|abort|timeout/i.test(message)) return 'No hay conexión. Esto necesita internet; vuelve a intentar cuando tengas señal.';
     if (/duplicate key/i.test(message)) return 'Ya existe un registro con esos datos. Actualiza la pantalla e inténtalo de nuevo.';
     return message;
   }
   return 'No se pudo completar la operación.';
 }
 
-type Filters = Record<string, string | number | boolean>;
+type Filters = Match;
+const NOT_SAVED = 'Sin conexión: esta información no se descargó en este equipo. Con internet, usa "Preparar para usar sin conexión".';
+// La misma llave que usa supabase-js; permite abrir sin conexión aunque el token haya vencido.
+const SESSION_KEY = 'sb-' + new URL(runtimeConfig.supabaseUrl).hostname.split('.')[0] + '-auth-token';
+
+function storedSession(): Session | null {
+  try {
+    const saved = JSON.parse(localStorage.getItem(SESSION_KEY) ?? 'null') as Session | null;
+    return saved?.user?.id && saved.refresh_token ? saved : null;
+  } catch { return null; }
+}
 type Row = Record<string, unknown>;
 type Result = PromiseLike<{ data: unknown; error: unknown }>;
 
@@ -216,22 +227,74 @@ export async function result<T>(query: Result): Promise<T> {
 @Injectable({ providedIn: 'root' })
 export class Database {
   readonly client = createClient(runtimeConfig.supabaseUrl, runtimeConfig.supabaseKey, {
-    auth: { flowType: 'pkce' }
+    auth: { flowType: 'pkce' },
+    global: {
+      // Sin red, el service worker responde 502/503/504 en lugar de fallar: se trata como falta de conexión.
+      fetch: async (input, init) => {
+        const response = await fetch(input, init);
+        if ([502, 503, 504].includes(response.status)) throw new TypeError('Failed to fetch');
+        return response;
+      }
+    }
   });
   readonly session = signal<Session | null>(null);
   readonly recovery = signal(false);
+  // Hay señal según el navegador, pero el servidor no responde.
+  readonly unreachable = signal(false);
+  private slowUntil = 0;
   readonly ready: Promise<void>;
 
   constructor() {
     this.client.auth.onAuthStateChange((event, session) => {
-      this.session.set(session);
+      this.session.set(session ?? (event === 'SIGNED_OUT' ? null : storedSession()));
       if (event === 'PASSWORD_RECOVERY') this.recovery.set(true);
       if (event === 'SIGNED_OUT') this.recovery.set(false);
     });
-    this.ready = this.client.auth.getSession().then(({ data }) => { this.session.set(data.session); });
+    const saved = storedSession();
+    if (saved && !navigator.onLine) {
+      this.session.set(saved);
+      this.ready = Promise.resolve();
+    } else {
+      this.ready = withTimeout(this.client.auth.getSession(), 5000)
+        .then(({ data }) => { this.session.set(data.session ?? storedSession()); },
+          () => { this.session.set(storedSession()); });
+    }
   }
 
-  async rows<T>(table: string, filters: Filters, order: string[], ascending = true): Promise<T[]> {
+  // Con conexión lee del servidor y guarda una copia; sin conexión usa la copia.
+  // strict: falla en lugar de usar la copia (para preparar el equipo).
+  async rows<T>(table: string, filters: Filters, order: string[], ascending = true, strict = false): Promise<T[]> {
+    if (!(table in KEYS)) return this.fetchRows<T>(table, filters, order, ascending);
+    const user = this.session()?.user.id;
+    // Justo después de un fallo se usa la copia sin hacer esperar a cada consulta.
+    let rows = !strict && user && this.waiting() ? await recall(user, table, filters, order, ascending).catch(() => undefined) : undefined;
+    if (!rows) {
+      try {
+        if (!navigator.onLine) throw new Error('sin conexión');
+        rows = await withTimeout(this.fetchRows<LocalRow>(table, filters, order, ascending), strict ? 60_000 : 6000);
+        this.reached();
+        if (user) await remember(user, table, filters, rows).catch(error => { if (strict) throw error; });
+      } catch (error) {
+        if (!isTransient(error)) throw error;
+        this.missed();
+        if (strict || !user) throw error;
+        rows = await recall(user, table, filters, order, ascending);
+        if (!rows) throw new Error(NOT_SAVED);
+      }
+    }
+    const changes = user ? await queued(user).catch(() => []) : [];
+    return overlay(table, rows, changes, filters, order, ascending) as T[];
+  }
+
+  waiting() { return Date.now() < this.slowUntil; }
+  reached() { this.slowUntil = 0; this.unreachable.set(false); }
+  missed() {
+    if (!navigator.onLine) return;
+    this.slowUntil = Date.now() + 30_000;
+    this.unreachable.set(true);
+  }
+
+  private async fetchRows<T>(table: string, filters: Filters, order: string[], ascending: boolean): Promise<T[]> {
     const rows: T[] = [];
     const size = 500;
     for (let offset = 0; ; offset += size) {
@@ -243,12 +306,12 @@ export class Database {
     }
   }
 
-  async organizations(globalAccess?: boolean): Promise<{ organization: Organization; access: Access }[]> {
+  async organizations(globalAccess?: boolean, strict = false): Promise<{ organization: Organization; access: Access }[]> {
     const user = this.session()?.user.id;
     if (!user) return [];
     const [access, organizations, global] = await Promise.all([
-      this.rows<Access>('sys_usuario_org', { usuario: user, activo: true }, ['org_id']),
-      this.rows<Organization>('organizacion', {}, ['nombre', 'org_id']),
+      this.rows<Access>('sys_usuario_org', { usuario: user, activo: true }, ['org_id'], true, strict),
+      this.rows<Organization>('organizacion', {}, ['nombre', 'org_id'], true, strict),
       globalAccess ?? this.isGlobalAdmin()
     ]);
     return organizations.flatMap(organization => {
@@ -261,7 +324,28 @@ export class Database {
   }
 
   isGlobalAdmin() {
-    return result<boolean>(this.client.rpc('fihnec_es_admin_global'));
+    return this.remembered('admin_global', () => result<boolean>(this.client.rpc('fihnec_es_admin_global')));
+  }
+
+  private async remembered<T>(name: string, query: () => Promise<T>): Promise<T> {
+    const key = this.session()?.user.id + '|' + name;
+    if (this.waiting()) {
+      const quick = await readValue<T>(key).catch(() => undefined);
+      if (quick !== undefined) return quick;
+    }
+    try {
+      if (!navigator.onLine) throw new Error('sin conexión');
+      const value = await withTimeout(query(), 6000);
+      this.reached();
+      await writeValue(key, value).catch(() => undefined);
+      return value;
+    } catch (error) {
+      if (!isTransient(error)) throw error;
+      this.missed();
+      const saved = await readValue<T>(key).catch(() => undefined);
+      if (saved === undefined) throw new Error(NOT_SAVED);
+      return saved;
+    }
   }
 
   assignUser(user: UserAssignment) {
@@ -312,7 +396,7 @@ export class Database {
   }
 
   organizationCatalog() {
-    return result<{ org_id: string; nombre: string }[]>(this.client.rpc('fihnec_catalogo_organizaciones'));
+    return this.remembered('catalogo', () => result<{ org_id: string; nombre: string }[]>(this.client.rpc('fihnec_catalogo_organizaciones')));
   }
 
   async posterUrl(path: string): Promise<string> {

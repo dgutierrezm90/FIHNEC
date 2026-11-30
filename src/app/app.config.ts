@@ -1,4 +1,5 @@
-import { ApplicationConfig, inject } from '@angular/core';
+import { ApplicationConfig, inject, isDevMode } from '@angular/core';
+import { provideServiceWorker } from '@angular/service-worker';
 import { CanActivateFn, provideRouter, Router, Routes, withComponentInputBinding } from '@angular/router';
 import { definePreset } from '@primeuix/themes';
 import Aura from '@primeuix/themes/aura';
@@ -24,9 +25,9 @@ const routes: Routes = [
 const Fraternity = definePreset(Aura, {
   semantic: {
     primary: {
-      50: '#eaf1f7', 100: '#d2e0ec', 200: '#afc6db', 300: '#8caac4',
-      400: '#6488aa', 500: '#456885', 600: '#325574', 700: '#25435f',
-      800: '#17324d', 900: '#10273d', 950: '#0c2032'
+      50: '#e1ece7', 100: '#c6dbd3', 200: '#9dc0b3', 300: '#74a393',
+      400: '#4b8573', 500: '#2f6a58', 600: '#215747', 700: '#17493c',
+      800: '#0f3d33', 900: '#092a23', 950: '#051b16'
     },
     colorScheme: {
       light: { primary: { color: '{primary.800}', hoverColor: '{primary.900}', activeColor: '{primary.950}', contrastColor: '#ffffff' } }
@@ -37,6 +38,8 @@ const Fraternity = definePreset(Aura, {
 export const appConfig: ApplicationConfig = {
   providers: [
     provideRouter(routes, withComponentInputBinding()),
+    // Guarda la aplicación en el equipo para que abra sin conexión.
+    provideServiceWorker('ngsw-worker.js', { enabled: !isDevMode(), registrationStrategy: 'registerImmediately' }),
     providePrimeNG({
       theme: { preset: Fraternity, options: { darkModeSelector: false } },
       ...(runtimeConfig.primeLicense ? { license: runtimeConfig.primeLicense } : {})

@@ -3,16 +3,20 @@ import { FormsModule } from '@angular/forms';
 import { ButtonDirective } from 'primeng/button';
 import { InputText } from 'primeng/inputtext';
 import { AttendanceMark, Database, dateLabel, errorText, EventRecord, Member, money, nextMeeting, normalized,
-  Organization, Person, result, STATE_LABEL, Team, toInstant } from './data';
+  MEMBER_STATES, Organization, Person, result, STATE_LABEL, Team, toInstant } from './data';
 import { ExportReport, Report } from './reports';
 import { ServiceTeam, teamNotes } from './team';
+import { Sync } from './sync';
+import { applyFilters, Filter, filterNotes, Filters, FilterValues } from './filters';
+
+interface AttendanceRow { person: Person; member?: Member; mark: AttendanceMark }
 
 const emptyMark = { asiste: false, cena: false, primera_vez: false };
 const markFields = [['asiste','Asiste'], ['cena','Cena'], ['primera_vez','Primera vez']] as const;
 
 @Component({
   selector: 'fihnec-attendance',
-  imports: [FormsModule, ButtonDirective, InputText, ServiceTeam, ExportReport],
+  imports: [FormsModule, ButtonDirective, InputText, ServiceTeam, ExportReport, Filters],
   template: `
     <div class="page-heading"><h1>Asistencia</h1>
       <button pButton type="button" severity="secondary" [disabled]="busy()" (click)="toggleHistory()">{{history() ? 'Reunión vigente' : 'Historial'}}</button>
@@ -39,7 +43,7 @@ const markFields = [['asiste','Asiste'], ['cena','Cena'], ['primera_vez','Primer
       }
       @if (event(); as meeting) {
         <div class="event-strip">
-          <div><h2>Evento n.º {{meeting.numero_evento}}</h2>
+          <div><h2 class="numbered">Reunión n.º <strong>{{meeting.numero_evento}}</strong></h2>
             <p>{{date(meeting.fecha_evento)}}</p>
             @if (meeting.apertura) { <p class="muted">Apertura {{date(meeting.apertura)}}</p> }
           </div><span class="status" [class.good]="meeting.estado === 'abierto'">{{states[meeting.estado]}}</span>
@@ -59,6 +63,7 @@ const markFields = [['asiste','Asiste'], ['cena','Cena'], ['primera_vez','Primer
           }
           <fihnec-export [report]="report()" />
         </div>
+        <fihnec-filters [filters]="filters" [(values)]="filterValues" [shown]="visible().length" [total]="rows().length" />
         @if (closeConfirm() && meeting.estado === 'abierto') {
           <div class="alert actions"><span>Al cerrar, la asistencia queda disponible para consulta.</span>
             <button pButton type="button" [disabled]="busy()" (click)="close()">Confirmar cierre</button>
@@ -82,9 +87,6 @@ const markFields = [['asiste','Asiste'], ['cena','Cena'], ['primera_vez','Primer
             <div class="actions full"><button pButton type="submit" [disabled]="form.invalid || busy()">Guardar asistencia</button>
               <button pButton type="button" severity="secondary" (click)="visitor.set(false)">Cancelar</button></div>
           </form>
-        }
-        @for (item of [meeting]; track item.id_evento) {
-          <fihnec-team [event]="item" [people]="people()" [members]="members()" (changed)="team.set($event)" />
         }
         @if (visible().length) {
           <div class="table-wrap desktop-only">
@@ -116,7 +118,10 @@ const markFields = [['asiste','Asiste'], ['cena','Cena'], ['primera_vez','Primer
               </li>
             }
           </ul>
-        } @else { <p class="alert">No hay personas para mostrar con esta búsqueda.</p> }
+        } @else { <p class="alert">No hay personas que coincidan con la búsqueda y los filtros.</p> }
+        @for (item of [meeting]; track item.id_evento) {
+          <fihnec-team [event]="item" [people]="people()" [members]="members()" (changed)="team.set($event)" />
+        }
       } @else {
         <section class="event-strip"><div><h2>Próxima reunión</h2><p class="muted">Selecciona la fecha y la hora para abrir la asistencia.</p></div></section>
         <form class="surface form-grid inline-form" (ngSubmit)="open()" #next="ngForm">
@@ -129,6 +134,7 @@ const markFields = [['asiste','Asiste'], ['cena','Cena'], ['primera_vez','Primer
 })
 export class Attendance implements OnInit {
   private readonly db = inject(Database);
+  private readonly sync = inject(Sync);
   readonly org = input.required<Organization>();
   readonly people = signal<Person[]>([]);
   readonly members = signal<Member[]>([]);
@@ -154,13 +160,27 @@ export class Attendance implements OnInit {
     const members = new Set(this.members().map(member => member.miembro_id));
     return this.people().filter(person => !members.has(person.persona_id));
   });
-  readonly visible = computed(() => {
+  readonly filterValues = signal<FilterValues>({});
+  readonly filters: Filter<AttendanceRow>[] = [
+    { key: 'marca', label: 'Marca', options: [['asiste','Presentes'], ['falta','Sin marcar'], ['cena','Cenan'], ['primera_vez','Primera vez']],
+      test: ({ mark }, value) => value === 'falta' ? !mark.asiste : mark[value as keyof typeof emptyMark] },
+    { key: 'quien', label: 'Quiénes', options: [['miembro','Miembros'], ['visitante','Visitantes']],
+      test: ({ member }, value) => !!member === (value === 'miembro') },
+    { key: 'tipo', label: 'Tipo', options: [...MEMBER_STATES, ['sin','Sin clasificar']],
+      test: ({ member }, value) => !!member && (member.tipo_estado ?? 'sin') === value }
+  ];
+  readonly rows = computed<AttendanceRow[]>(() => {
     const marks = new Map(this.marks().map(mark => [mark.persona_id, mark]));
-    const active = new Set(this.members().filter(member => member.activo).map(member => member.miembro_id));
+    const members = new Map(this.members().map(member => [member.miembro_id, member]));
+    const upcoming = this.event()?.estado !== 'realizado';
+    return this.people().filter(person => marks.has(person.persona_id) || (upcoming && members.get(person.persona_id)?.activo))
+      .map(person => ({ person, member: members.get(person.persona_id),
+        mark: marks.get(person.persona_id) ?? { persona_id: person.persona_id, ...emptyMark } }));
+  });
+  readonly visible = computed(() => {
     const term = normalized(this.search());
-    return this.people().filter(person => (marks.has(person.persona_id) || (this.event()?.estado !== 'realizado' && active.has(person.persona_id))) &&
-      (normalized(person.nombre).includes(term) || person.celular?.includes(term)))
-      .map(person => ({ person, mark: marks.get(person.persona_id) ?? { persona_id: person.persona_id, ...emptyMark } }));
+    const found = this.rows().filter(({ person }) => normalized(person.nombre).includes(term) || person.celular?.includes(term));
+    return applyFilters(found, this.filters, this.filterValues());
   });
   readonly totals = computed(() => this.marks().reduce((total, mark) => ({
     asiste: total.asiste + Number(mark.asiste), cena: total.cena + Number(mark.cena),
@@ -171,7 +191,7 @@ export class Attendance implements OnInit {
     const dinners = this.totals().cena;
     return price === null
       ? 'Define el precio de la cena en Configuración para calcular el pago de alimentos.'
-      : 'Alimentos a pagar: ' + money(dinners * price) + ' (' + dinners + ' cenas a ' + money(price) + ').';
+      : 'Alimentos a pagar: ' + money(dinners * price) + ' (' + dinners + (dinners === 1 ? ' cena a ' : ' cenas a ') + money(price) + ').';
   });
   readonly report = computed<Report>(() => ({
     title: 'Asistencia',
@@ -181,6 +201,7 @@ export class Attendance implements OnInit {
       'Apertura: ' + this.date(this.event()?.apertura ?? null),
       ...teamNotes(this.team(), this.people()),
       this.dinnerSummary(),
+      ...filterNotes(this.filters, this.filterValues()),
       `Resultados filtrados: ${this.visible().filter(row => row.mark.asiste).length} presentes, ${this.visible().filter(row => row.mark.cena).length} cenas y ${this.visible().filter(row => row.mark.primera_vez).length} primeras visitas.`
     ],
     columns: ['Nombre', 'Asiste', 'Cena', 'Primera vez'],
@@ -249,6 +270,10 @@ export class Attendance implements OnInit {
     if (!event) return;
     await this.perform(async () => {
       const key = this.key(event);
+      await this.sync.flush();
+      if (this.sync.queue().some(change => change.kind !== 'persona' && change.key.id_evento === key.id_evento)) {
+        throw new Error('Hay cambios de esta reunión sin enviar o por revisar. Resuélvelos antes de cerrarla.');
+      }
       const response = await result<EventRecord | EventRecord[]>(this.db.client.rpc('fihnec_cerrar_reunion',
         { p_org_id: key.org_id, p_id_evento: key.id_evento }));
       const updated = Array.isArray(response) ? response[0] : response;
@@ -280,16 +305,19 @@ export class Attendance implements OnInit {
     await this.perform(async () => {
       const org_id = this.org().org_id;
       let person = this.people().find(item => item.persona_id === this.existing);
+      const isNew = !person;
       if (!person) {
         const nombre = this.visitorName.trim();
         const celular = this.visitorPhone.trim() || null;
         if (!nombre) throw new Error('Completa el nombre.');
-        person = await this.db.insert<Person>('persona', { org_id, nombre, celular });
+        const row = { org_id, persona_id: crypto.randomUUID(), nombre, celular };
+        person = await this.sync.record({ kind: 'persona', label: 'Nuevo visitante ' + nombre, row }) as unknown as Person;
         this.people.update(people => [...people, person!]);
         this.existing = person.persona_id;
       }
       const previous = this.marks().find(mark => mark.persona_id === person!.persona_id);
-      const visits = this.existing ? await this.db.rows<AttendanceMark>('miembro_asistencia',
+      // Una ficha recién creada no tiene visitas anteriores.
+      const visits = !isNew && !previous ? await this.db.rows<AttendanceMark>('miembro_asistencia',
         { org_id, persona_id: person.persona_id, asiste: true }, ['id_evento']) : [];
       await this.saveMark(event, { persona_id: person.persona_id, asiste: true, cena: this.visitorDinner,
         primera_vez: previous?.primera_vez ?? !visits.length }, previous);
@@ -303,19 +331,13 @@ export class Attendance implements OnInit {
   private key(event: EventRecord) { return { org_id: event.org_id, id_evento: event.id_evento }; }
 
   private async saveMark(event: EventRecord, mark: AttendanceMark, previous?: AttendanceMark) {
-    const { persona_id, ...values } = mark;
-    const key = { ...this.key(event), persona_id };
-    let saved: AttendanceMark;
-    if (previous) {
-      const original = { asiste: previous.asiste, cena: previous.cena, primera_vez: previous.primera_vez };
-      saved = await this.db.update<AttendanceMark>('miembro_asistencia', values, { ...key, ...original });
-    } else {
-      try { saved = await this.db.insert<AttendanceMark>('miembro_asistencia', { ...key, ...values }); }
-      catch (error) {
-        if (!(error && typeof error === 'object' && 'code' in error && error.code === '23505')) throw error;
-        throw new Error('Otra persona guardó esta asistencia. Vuelve a cargar la reunión antes de cambiarla.');
-      }
-    }
+    const { persona_id } = mark;
+    const only = ({ asiste, cena, primera_vez }: AttendanceMark) => ({ asiste, cena, primera_vez });
+    const name = this.people().find(person => person.persona_id === persona_id)?.nombre ?? 'persona';
+    const saved = await this.sync.record({
+      kind: 'asistencia', label: 'Asistencia de ' + name + ', reunión n.º ' + event.numero_evento,
+      key: { ...this.key(event), persona_id }, before: previous ? only(previous) : null, values: only(mark)
+    }) as unknown as AttendanceMark;
     this.marks.update(items => [...items.filter(item => item.persona_id !== persona_id), saved]);
   }
 

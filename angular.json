@@ -20,7 +20,7 @@
             "allowedCommonJsDependencies": ["exceljs", "core-js"]
           },
           "configurations": {
-            "production": { "outputHashing": "all" },
+            "production": { "outputHashing": "all", "serviceWorker": "ngsw-config.json" },
             "development": { "optimization": false, "sourceMap": true }
           },
           "defaultConfiguration": "production"

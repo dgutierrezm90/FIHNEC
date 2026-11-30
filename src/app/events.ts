@@ -6,6 +6,8 @@ import { Database, dateLabel, errorText, EventRecord, localDate, localDateTime, 
   Person, Registration, STATE_LABEL, toInstant } from './data';
 import { ExportReport, Report } from './reports';
 import { Participants } from './participants';
+import { Sync } from './sync';
+import { applyFilters, Filter, filterNotes, Filters, FilterValues } from './filters';
 
 const PAYMENT_METHODS = { sinpe: 'SINPE', efectivo: 'Efectivo', otro: 'Otro' } as const;
 
@@ -16,7 +18,7 @@ function emptyRegistration() {
 
 @Component({
   selector: 'fihnec-events',
-  imports: [FormsModule, ButtonDirective, InputText, Participants, ExportReport],
+  imports: [FormsModule, ButtonDirective, InputText, Participants, ExportReport, Filters],
   template: `
     <div class="page-heading"><h1>Eventos especiales</h1>
       <button pButton type="button" [disabled]="loading() || busy()" (click)="editEvent()">Nuevo evento</button>
@@ -54,7 +56,7 @@ function emptyRegistration() {
       }
       @if (event(); as selected) {
         <div class="event-strip">
-          <div><h2>{{selected.motivo}}</h2><p>Evento n.º {{selected.numero_evento}} / {{date(selected.fecha_evento)}}</p>
+          <div><p class="numbered">Evento n.º <strong>{{selected.numero_evento}}</strong></p><h2>{{selected.motivo}}</h2><p>{{date(selected.fecha_evento)}}</p>
             @if (selected.fecha_limite) { <p class="muted">Inscripción hasta el {{selected.fecha_limite}}</p> }
           </div>
           <span class="status" [class.good]="selected.estado === 'abierto'" [class.due]="full()">{{full() ? 'Completo' : states[selected.estado]}}</span>
@@ -98,17 +100,13 @@ function emptyRegistration() {
               <div class="toolbar">
                 <input pInputText type="search" class="search" aria-label="Buscar inscrito" placeholder="Buscar inscrito"
                   [ngModel]="search()" (ngModelChange)="search.set($event)">
-                @if (view() === 'entry') {
-                  <select aria-label="Filtrar por ingreso" [ngModel]="entryFilter()" (ngModelChange)="entryFilter.set($event)">
-                    <option value="all">Todos</option><option value="waiting">Por ingresar</option><option value="arrived">Ingresaron</option>
-                  </select>
-                }
                 <span class="spacer"></span>
                 @if (view() === 'list' && mayRegister()) {
                   <button pButton type="button" [disabled]="busy()" (click)="openRegistration()">Inscribir</button>
                 }
                 <fihnec-export [report]="report()" />
               </div>
+              <fihnec-filters [filters]="filters()" [(values)]="filterValues" [shown]="visible().length" [total]="registrations().length" />
               @if (editingRegistration() !== null && view() === 'list') {
                 <form class="surface form-grid inline-form" (ngSubmit)="saveRegistrationForm()" #form="ngForm">
                   <h2 class="full">{{editingRegistration() ? 'Editar inscripción' : 'Inscribir persona'}}</h2>
@@ -203,6 +201,7 @@ function emptyRegistration() {
 })
 export class Events implements OnInit {
   private readonly db = inject(Database);
+  private readonly sync = inject(Sync);
   readonly org = input.required<Organization>();
   readonly loading = signal(true);
   readonly loaded = signal(false);
@@ -218,7 +217,7 @@ export class Events implements OnInit {
   readonly poster = signal('');
   readonly search = signal('');
   readonly view = signal<'detail' | 'list' | 'entry'>('list');
-  readonly entryFilter = signal<'all' | 'waiting' | 'arrived'>('all');
+  readonly filterValues = signal<FilterValues>({});
   readonly eventForm = signal(false);
   // null: formulario cerrado; '': nueva inscripción; otro valor: inscripción en edición.
   readonly editingRegistration = signal<string | null>(null);
@@ -238,11 +237,23 @@ export class Events implements OnInit {
     const ids = new Set(this.members().filter(member => member.activo).map(member => member.miembro_id));
     return this.people().filter(person => ids.has(person.persona_id));
   });
+  readonly filters = computed<Filter<Registration>[]>(() => {
+    const filters: Filter<Registration>[] = [
+      { key: 'pago', label: 'Pago', options: [['Pagado','Pagado'], ['Abono parcial','Abono parcial'], ['Pendiente','Pendiente']],
+        test: (item, value) => this.paymentStatus(item) === value },
+      { key: 'quien', label: 'Quiénes', options: [['miembro','Miembros'], ['visitante','Visitantes'], ['primera','Primera vez']],
+        test: (item, value) => value === 'primera' ? item.primera_vez : item.miembro === (value === 'miembro') },
+      { key: 'forma', label: 'Forma de pago', options: [...Object.entries(PAYMENT_METHODS), ['sin','Sin indicar']],
+        test: (item, value) => (item.forma_pago ?? 'sin') === value }
+    ];
+    if (this.view() !== 'entry') return filters;
+    return [{ key: 'ingreso', label: 'Ingreso', options: [['falta','Por ingresar'], ['listo','Ingresaron']],
+      test: (item, value) => item.asiste === (value === 'listo') }, ...filters];
+  });
   readonly visible = computed(() => {
     const term = normalized(this.search());
-    const filter = this.view() === 'entry' ? this.entryFilter() : 'all';
-    return this.registrations().filter(item => normalized(item.nombre).includes(term) &&
-      (filter === 'all' || (filter === 'arrived' ? item.asiste : !item.asiste)));
+    const found = this.registrations().filter(item => normalized(item.nombre).includes(term) || item.telefono?.includes(term));
+    return applyFilters(found, this.filters(), this.filterValues());
   });
   readonly report = computed<Report>(() => ({
     title: 'Eventos especiales',
@@ -252,6 +263,7 @@ export class Events implements OnInit {
     notes: [
       'Fecha: ' + this.date(this.event()?.fecha_evento ?? null),
       ...this.program(),
+      ...filterNotes(this.filters(), this.filterValues()),
       `Cupos: ${this.event()?.cupos ?? 0}. Entradas: ${this.tickets()}.`,
       `Esperado: ${money(this.expected())}. Recaudado: ${money(this.collected())}. Saldo pendiente: ${money(this.pending())}.`
     ],
@@ -307,7 +319,7 @@ export class Events implements OnInit {
     this.event.set(event);
     this.editingRegistration.set(null);
     this.poster.set('');
-    if (event.imagen_promo) {
+    if (event.imagen_promo && navigator.onLine) {
       try { this.poster.set(await this.db.posterUrl(event.imagen_promo)); }
       catch (error) { this.error.set(errorText(error)); }
     }
@@ -408,9 +420,18 @@ export class Events implements OnInit {
   }
 
   async arrive(item: Registration, input: HTMLInputElement) {
+    const event = this.event();
     const checked = input.checked;
     input.checked = item.asiste;
-    await this.saveRegistration(item, { ingreso_at: checked ? new Date().toISOString() : null });
+    if (!event) return;
+    await this.perform(async () => {
+      const saved = await this.sync.record({
+        kind: 'ingreso', label: (checked ? 'Ingreso de ' : 'Anular ingreso de ') + item.nombre + ', evento n.º ' + event.numero_evento,
+        key: { ...this.key(event), inscrito_id: item.inscrito_id }, before: item.ingreso_at,
+        value: checked ? new Date().toISOString() : null
+      });
+      this.registrations.update(list => list.map(entry => entry.inscrito_id === item.inscrito_id ? { ...entry, ...saved } : entry));
+    });
   }
 
   async upload(input: HTMLInputElement) {
