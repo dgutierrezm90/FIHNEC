@@ -50,6 +50,34 @@ Aplica `supabase/migrations/20261129000000_fihnec_membresia_y_cenas.sql` antes d
 
 Aplica `supabase/migrations/20261130000000_fihnec_equipo_y_eventos.sql` antes de publicar. En reuniones, la organización visitante se elige entre las organizaciones activas o se escribe. Los eventos especiales piden monto por persona; el **levantamiento** registra entradas y abonos, y el estado de pago se calcula a partir de ellos.
 
+## Visitas programadas
+
+Aplica en orden las migraciones de Visitas hasta `supabase/migrations/20261201000005_fihnec_visitas_coordinacion.sql`. En **Visitas**, el administrador elige el capítulo o avance de destino, indica su fecha y hora local, y anota el nombre y teléfono del contacto. Para entrar desde una organización inactiva, abre **Mis organizaciones → Abrir agenda de visitas**.
+
+En el calendario, usa **Salientes** o **Recibidas** para ver lo programado. El origen puede guardar una visita sin asistentes y completar la lista más tarde con **Editar asistentes**. Los días con alguna visita de menos de dos asistentes llevan una marca roja. Los días cuyas visitas tienen de dos a diez asistentes llevan una marca verde.
+
+La agenda requiere conexión y se puede usar antes o después de abrir una reunión. Las marcas de asistencia que se generaron con versiones anteriores se conservan.
+
+## Rifas
+
+Aplica `supabase/migrations/20261201000001_fihnec_rifas.sql` antes de publicar. En **Rifas**, los administradores del capítulo pueden registrar el premio, su foto, el precio por número y la fecha y hora del sorteo. Cada rifa tiene números del 1 al 100. Al elegir un número se registra el nombre, el teléfono y el estado del pago. La foto se guarda en un bucket privado y el módulo requiere conexión.
+
+## SAEL
+
+Aplica `supabase/migrations/20261201000002_fihnec_sael.sql` antes de publicar. En **SAEL**, los administradores del capítulo programan convocatorias de nivel 1, 2, 3 o 4 con fecha, lugar y cupos. Para consultar la lista se elige el nivel y la convocatoria. Cada inscripción usa un cupo y, al retirar a una persona, el cupo vuelve a estar disponible. El módulo requiere conexión.
+
+## Contabilidad
+
+Aplica `supabase/migrations/20261201000006_fihnec_contabilidad.sql` después de las migraciones de Rifas y SAEL. En **Contabilidad**, el administrador de un capítulo activo abre su caja con el saldo al inicio de una fecha. A partir de esa fecha se incluyen los cobros y reversiones de rifas registrados. Al instalar el módulo se recuperan de Rifas los números que ya figuran como pagados con su fecha de cobro. Los cambios de estado previos a la instalación que ya no figuran en Rifas no se pueden reconstruir.
+
+Registra los ingresos y gastos al cobrar o pagar. Para SAEL, elige **Registrar gasto → Pagos de SAEL** y selecciona la convocatoria. Cambia el estado del número desde **Rifas** para registrar su cobro o reversión. Los movimientos registrados manualmente se pueden anular y quedan visibles en el libro. El saldo se calcula en Supabase como capital inicial más ingresos netos menos gastos.
+
+## Reportes
+
+Aplica `supabase/migrations/20261201000007_fihnec_reportes.sql` después de las migraciones de Visitas. En **Reportes**, los administradores eligen un año completo o un mes. El apartado compara las primeras llegadas a reuniones regulares y eventos especiales, muestra visitas recibidas y salientes por capítulo o avance, y permite consultar las salidas de cada miembro y sus destinos. Los datos se pueden exportar en Excel o PDF.
+
+Las primeras llegadas usan **Primera vez** con asistencia o ingreso confirmado. Cada tipo de reunión se cuenta por separado. En eventos especiales las inscripciones sin vínculo a un miembro cuentan por registro con ingreso confirmado. Para las visitas, usa **Visitas → Confirmar realizada** con la fecha real. En **Salientes → Confirmar realizada** o **Editar realización**, selecciona los miembros que fueron. Los nombres previstos de la agenda siguen disponibles para consulta. Las visitas históricas sin confirmación se pueden registrar desde la misma agenda.
+
 ## Filtros
 
 Membresía permite filtrar por membresía, estado, tipo y padrino; Pagos añade la cuota del mes elegido y el aporte nacional. Asistencia filtra por marca, miembros o visitantes y tipo, con varias opciones a la vez, y la selección queda guardada por usuario (en su cuenta y en el equipo); los inscritos de eventos, por pago, quiénes, forma de pago e ingreso. Los reportes exportan la lista filtrada e indican los filtros usados.

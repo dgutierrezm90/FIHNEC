@@ -2,7 +2,7 @@ import { Injectable, signal } from '@angular/core';
 import { createClient, Session } from '@supabase/supabase-js';
 import { Temporal } from '@js-temporal/polyfill';
 import { runtimeConfig } from './runtime-config';
-import { isTransient, KEYS, Match, overlay, queued, readValue, recall, remember, Row as LocalRow, withTimeout, writeValue } from './local';
+import { isTransient, KEYS, keepRow, Match, overlay, queued, readValue, recall, remember, Row as LocalRow, withTimeout, writeValue } from './local';
 
 export interface Organization {
   org_id: string;
@@ -107,6 +107,42 @@ export interface AttendanceMark {
   asiste: boolean;
   cena: boolean;
   primera_vez: boolean;
+  capitulo_visitante?: string | null;
+}
+
+export type VisitDestination = Pick<Organization, 'org_id' | 'nombre' | 'zona_horaria' | 'tipo_id'>;
+
+export interface ScheduledVisit {
+  visita_id: string;
+  capitulo: string;
+  fecha_evento: string;
+  zona_horaria: string;
+  cantidad: number;
+  personas: string[] | null;
+  contacto_nombre: string | null;
+  contacto_telefono: string | null;
+  fecha_realizada: string | null;
+  miembros_realizados: string[] | null;
+}
+
+export interface ReportMember { miembro_id: string; nombre: string }
+
+export interface Raffle {
+  org_id: string;
+  rifa_id: string;
+  premio: string;
+  precio_numero: number;
+  fecha_sorteo: string;
+  foto: string;
+}
+
+export interface RaffleTicket {
+  numero: number;
+  nombre: string;
+  telefono: string;
+  pagado: boolean;
+  pagado_en: string | null;
+  revision: number;
 }
 
 export interface Payment {
@@ -369,8 +405,8 @@ export class Database {
     return data!;
   }
 
-  people(orgId: string) {
-    return this.rows<Person>('persona', { org_id: orgId }, ['nombre', 'persona_id']);
+  people(orgId: string, strict = false) {
+    return this.rows<Person>('persona', { org_id: orgId }, ['nombre', 'persona_id'], true, strict);
   }
 
   members(orgId: string) {
@@ -403,15 +439,83 @@ export class Database {
     return this.remembered('catalogo', () => result<{ org_id: string; nombre: string }[]>(this.client.rpc('fihnec_catalogo_organizaciones')));
   }
 
-  async posterUrl(path: string): Promise<string> {
-    const data = await result<{ signedUrl: string }>(this.client.storage.from('fihnec-pancartas').createSignedUrl(path, 3600));
+  visitDestinations(orgId: string) {
+    return result<VisitDestination[]>(this.client.rpc('fihnec_destinos_visita', { p_org_id: orgId }));
+  }
+
+  scheduledVisits(orgId: string, incoming: boolean) {
+    return result<ScheduledVisit[]>(this.client.rpc('fihnec_visitas_programadas', { p_org_id: orgId, p_recibidas: incoming }));
+  }
+
+  reportMembers(orgId: string) {
+    return result<ReportMember[]>(this.client.rpc('fihnec_miembros_reportes', { p_org_id: orgId }));
+  }
+
+  confirmVisit(orgId: string, visit: ScheduledVisit, date: string, members: string[] | null) {
+    return result(this.client.rpc('fihnec_confirmar_visita', {
+      p_org_id: orgId, p_visita_id: visit.visita_id, p_fecha: date, p_miembros: members,
+      p_fecha_anterior: visit.fecha_realizada ?? null, p_miembros_anteriores: visit.miembros_realizados ?? []
+    }));
+  }
+
+  scheduleVisit(orgId: string, destination: string, date: string, people: string[], contact: { name: string; phone: string }) {
+    return result(this.client.rpc('fihnec_programar_visita', {
+      p_org_id: orgId, p_destino: destination, p_fecha: date, p_personas: people,
+      p_contacto_nombre: contact.name, p_contacto_telefono: contact.phone
+    }));
+  }
+
+  cancelVisit(orgId: string, visitId: string) {
+    return result(this.client.rpc('fihnec_cancelar_visita', { p_org_id: orgId, p_visita_id: visitId }));
+  }
+
+  updateVisitPeople(orgId: string, visitId: string, people: string[], previous: string[]) {
+    return result(this.client.rpc('fihnec_actualizar_personas_visita', {
+      p_org_id: orgId, p_visita_id: visitId, p_personas: people, p_anteriores: previous
+    }));
+  }
+
+  async cacheMeeting(meeting: EventRecord) {
+    const user = this.session()?.user.id;
+    if (user) await keepRow(user, 'evento', { ...meeting }).catch(() => undefined);
+  }
+
+  async createRaffle(raffle: Omit<Raffle, 'foto'>, file: File) {
+    const storage = this.client.storage.from('fihnec-rifas');
+    const photo = `${raffle.org_id}/${raffle.rifa_id}/premio.${this.imageExtension(file)}`;
+    let uploaded = false;
+    try {
+      await result(storage.upload(photo, file, { contentType: file.type, upsert: true }));
+      uploaded = true;
+      return await this.insert<Raffle>('rifa', { ...raffle, foto: photo });
+    } catch (error) {
+      // Si el servidor guardó la rifa pero se perdió la respuesta, recupera el mismo borrador.
+      const saved = await result<Raffle | null>(this.client.from('fihnec_rifa').select('*')
+        .match({ org_id: raffle.org_id, rifa_id: raffle.rifa_id }).maybeSingle()).catch(() => null);
+      if (saved) return saved;
+      const code = (error as { code?: string } | null)?.code ?? '';
+      if (uploaded && /^(22|23|42)[A-Z0-9]{3}$/.test(code)) await storage.remove([photo]).catch(() => undefined);
+      throw error;
+    }
+  }
+
+  rafflePhoto(path: string) { return this.signedImageUrl('fihnec-rifas', path); }
+  posterUrl(path: string) { return this.signedImageUrl('fihnec-pancartas', path); }
+
+  private async signedImageUrl(bucket: string, path: string): Promise<string> {
+    const data = await result<{ signedUrl: string }>(this.client.storage.from(bucket).createSignedUrl(path, 3600));
     return data.signedUrl;
   }
 
-  async uploadPoster(event: EventRecord, file: File): Promise<string> {
+  private imageExtension(file: File) {
     const extensions: Record<string, string> = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
     const extension = extensions[file.type];
     if (!extension || file.size > 10 * 1024 * 1024) throw new Error('Elige un archivo JPG, PNG o WebP de hasta 10 MB.');
+    return extension;
+  }
+
+  async uploadPoster(event: EventRecord, file: File): Promise<string> {
+    const extension = this.imageExtension(file);
     const storage = this.client.storage.from('fihnec-pancartas');
     const path = `${event.org_id}/${event.id_evento}/${crypto.randomUUID()}.${extension}`;
     await result(storage.upload(path, file, { contentType: file.type }));

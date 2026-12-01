@@ -52,8 +52,8 @@ const markFields = [['asiste','Asiste'], ['cena','Cena'], ['primera_vez','Primer
           <span><strong>{{totals().cena}}</strong> cenas</span><span><strong>{{totals().primera_vez}}</strong> primera vez</span></div>
         <p class="alert">{{dinnerSummary()}}</p>
         <div class="toolbar">
-          <input pInputText type="search" class="search" aria-label="Buscar por nombre o celular"
-            placeholder="Buscar por nombre o celular" [ngModel]="search()" (ngModelChange)="search.set($event)">
+          <input pInputText type="search" class="search" aria-label="Buscar por nombre, celular u organización visitante"
+            placeholder="Buscar en Asistencia" [ngModel]="search()" (ngModelChange)="search.set($event)">
           <span class="spacer"></span>
           @if (meeting.estado === 'abierto') {
             <button pButton type="button" [disabled]="busy()" (click)="visitor.set(!visitor())">Registrar visitante</button>
@@ -93,7 +93,11 @@ const markFields = [['asiste','Asiste'], ['cena','Cena'], ['primera_vez','Primer
             @for (row of visible(); track row.person.persona_id) {
               <li class="person" [class.present]="row.mark.asiste">
                 <div><strong>{{row.person.nombre}}</strong>
-                  <p class="muted">@if (row.person.celular) { {{row.person.celular}} · }{{row.member ? 'Miembro' : 'Visitante'}}</p></div>
+                  <p class="muted">@if (row.person.celular) { {{row.person.celular}} · }
+                    @if (row.mark.capitulo_visitante; as chapter) {
+                      Visitante de {{chapter}}@if (!row.mark.asiste && meeting.estado === 'abierto') { · Pendiente de confirmar }
+                    } @else { {{row.member ? 'Miembro' : 'Visitante'}} }
+                  </p></div>
                 <div class="toggles">
                   @for (column of columns; track column[0]) {
                     <label class="toggle"><input type="checkbox" #box [checked]="row.mark[column[0]]"
@@ -166,7 +170,8 @@ export class Attendance implements OnInit {
   });
   readonly visible = computed(() => {
     const term = normalized(this.search());
-    const found = this.rows().filter(({ person }) => normalized(person.nombre).includes(term) || person.celular?.includes(term));
+    const found = this.rows().filter(({ person, mark }) => normalized(person.nombre).includes(term) ||
+      person.celular?.includes(term) || (mark.capitulo_visitante && normalized(mark.capitulo_visitante).includes(term)));
     return applyFilters(found, this.filters, this.filterValues());
   });
   readonly totals = computed(() => this.marks().reduce((total, mark) => ({
@@ -226,6 +231,7 @@ export class Attendance implements OnInit {
     finally { this.loading.set(false); }
   }
 
+
   async select(event: EventRecord | null) {
     if (this.busy()) return;
     await this.perform(async () => {
@@ -253,6 +259,7 @@ export class Attendance implements OnInit {
           fecha_evento: toInstant(this.planned, this.org().zona_horaria) });
       this.events.update(list => [event, ...list.filter(item => item.id_evento !== event.id_evento)]);
       this.event.set(event);
+      await this.db.cacheMeeting(event);
       this.notice.set('Reunión abierta.');
     });
   }
@@ -271,12 +278,13 @@ export class Attendance implements OnInit {
       const updated = Array.isArray(response) ? response[0] : response;
       if (!updated || updated.estado !== 'realizado') throw new Error('No se pudo confirmar el cierre de la reunión.');
       this.event.set(updated);
+      await this.db.cacheMeeting(updated);
       this.events.update(list => list.map(item => item.id_evento === updated.id_evento ? updated : item));
       this.closeConfirm.set(false);
       this.visitor.set(false);
       this.marks.set(await this.db.rows<AttendanceMark>('miembro_asistencia', key, ['persona_id']));
       this.notice.set('Reunión cerrada.');
-    });
+      });
   }
 
   async mark(person: Person, column: keyof typeof emptyMark, input: HTMLInputElement) {
@@ -330,7 +338,7 @@ export class Attendance implements OnInit {
       kind: 'asistencia', label: 'Asistencia de ' + name + ', reunión n.º ' + event.numero_evento,
       key: { ...this.key(event), persona_id }, before: previous ? only(previous) : null, values: only(mark)
     }) as unknown as AttendanceMark;
-    this.marks.update(items => [...items.filter(item => item.persona_id !== persona_id), saved]);
+    this.marks.update(items => [...items.filter(item => item.persona_id !== persona_id), { ...previous, ...saved }]);
   }
 
   private async perform(action: () => Promise<void>) {

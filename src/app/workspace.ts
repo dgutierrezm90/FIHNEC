@@ -7,6 +7,11 @@ import { Access, DAYS, Database, errorText, Organization } from './data';
 import { Attendance } from './attendance';
 import { Membership } from './membership';
 import { Events } from './events';
+import { Visits } from './visits';
+import { Raffles } from './raffles';
+import { Sael } from './sael';
+import { Accounting } from './accounting';
+import { Indicators } from './indicators';
 import { Settings } from './settings';
 import { Home } from './home';
 import { Guide } from './guide';
@@ -70,6 +75,7 @@ type Assigned = { organization: Organization; access: Access };
             </p></div>
             <div class="actions">
               @if (org.activo) { <a pButton [routerLink]="['/org',org.org_id,'inicio']">Abrir</a> }
+              @else if (item.access.es_admin) { <a pButton [routerLink]="['/org',org.org_id,'visitas']">Abrir agenda de visitas</a> }
               @if (item.access.es_admin) { <a pButton severity="secondary" [routerLink]="['/org',org.org_id,'configuracion']">Configurar</a> }
             </div>
           </li>
@@ -132,7 +138,7 @@ export class Organizations implements OnInit {
 }
 
 @Component({
-  imports: [RouterLink, Home, Attendance, Membership, Events, Settings, ButtonDirective, AppearancePanel, SyncBar, Icon, Guide],
+  imports: [RouterLink, Home, Attendance, Membership, Events, Visits, Raffles, Sael, Accounting, Indicators, Settings, ButtonDirective, AppearancePanel, SyncBar, Icon, Guide],
   template: `
     <div class="shell">
     <header class="rail">
@@ -151,11 +157,16 @@ export class Organizations implements OnInit {
         <fihnec-appearance class="head-appearance" text="Letra" />
       </div>
       @if (current(); as item) {
-        <nav class="rail-nav" aria-label="Módulos de la organización">
-          @for (entry of menu(); track entry.path) {
+        <nav class="rail-nav" [class.open]="more()" aria-label="Módulos de la organización">
+          @for (entry of menu(); track entry.path; let index = $index) {
             <a [routerLink]="['/org', item.organization.org_id, entry.path]" [attr.aria-label]="entry.label"
+              [class.extra]="overflow() && index >= primary" (click)="more.set(false)"
               [attr.aria-current]="section() === entry.path ? 'page' : null">
               <fihnec-icon [name]="entry.path" /><span class="long">{{entry.label}}</span><span class="short">{{entry.short}}</span></a>
+          }
+          @if (overflow()) {
+            <button type="button" class="rail-more" [class.current]="inExtra()" [attr.aria-expanded]="more()"
+              (click)="more.set(!more())"><fihnec-icon [name]="more() ? 'menos' : 'mas'" />{{more() ? 'Menos' : 'Más'}}</button>
           }
         </nav>
       }
@@ -182,6 +193,11 @@ export class Organizations implements OnInit {
               @case ('asistencia') { <fihnec-attendance [org]="org" /> }
               @case ('membresia') { <fihnec-membership [org]="org" /> }
               @case ('eventos') { <fihnec-events [org]="org" /> }
+              @case ('visitas') { <fihnec-visits [org]="org" /> }
+              @case ('rifas') { <fihnec-raffles [org]="org" /> }
+              @case ('sael') { <fihnec-sael [org]="org" /> }
+              @case ('contabilidad') { <fihnec-accounting [org]="org" /> }
+              @case ('reportes') { <fihnec-indicators [org]="org" /> }
               @case ('configuracion') { <fihnec-settings [org]="org" (changed)="replaceOrganization($event)" /> }
             }
           }
@@ -218,10 +234,20 @@ export class Workspace implements OnInit {
       { path: 'asistencia', label: 'Asistencia', short: 'Asistencia', visible: organization.activo },
       { path: 'membresia', label: 'Membresía', short: 'Membresía', visible: organization.activo && access.gestiona_membresia },
       { path: 'eventos', label: 'Eventos especiales', short: 'Eventos', visible: organization.activo && (access.gestiona_eventos || access.gestiona_membresia) },
+      { path: 'visitas', label: 'Visitas', short: 'Visitas', visible: access.es_admin },
+      { path: 'rifas', label: 'Rifas', short: 'Rifas', visible: organization.activo && organization.tipo_id === 'capitulo' && access.es_admin },
+      { path: 'sael', label: 'SAEL', short: 'SAEL', visible: organization.activo && organization.tipo_id === 'capitulo' && access.es_admin },
+      { path: 'contabilidad', label: 'Contabilidad', short: 'Caja', visible: organization.activo && organization.tipo_id === 'capitulo' && access.es_admin },
+      { path: 'reportes', label: 'Reportes', short: 'Reportes', visible: access.es_admin },
       { path: 'configuracion', label: 'Configuración', short: 'Ajustes', visible: access.es_admin }
     ].filter(entry => entry.visible);
   });
   readonly allowed = computed(() => this.menu().some(entry => entry.path === this.section()));
+  // En el teléfono caben cinco botones: si hay más módulos, el resto queda bajo "Más".
+  readonly primary = 4;
+  readonly more = signal(false);
+  readonly overflow = computed(() => this.menu().length > this.primary + 1);
+  readonly inExtra = computed(() => this.overflow() && this.menu().findIndex(entry => entry.path === this.section()) >= this.primary);
   ngOnInit() { void this.load(); }
 
   async load() {
@@ -233,7 +259,7 @@ export class Workspace implements OnInit {
   }
 
   // Mantiene el módulo abierto; si la otra organización no lo tiene, la pantalla lo avisa.
-  switchTo(id: string) { void this.router.navigate(['/org', id, this.section()]); }
+  switchTo(id: string) { this.more.set(false); void this.router.navigate(['/org', id, this.section()]); }
 
   replaceOrganization(organization: Organization) {
     this.assigned.update(items => items.map(item => item.organization.org_id === organization.org_id ? { ...item, organization } : item));
